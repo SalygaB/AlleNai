@@ -1,11 +1,33 @@
 import { NextRequest, NextResponse } from "next/server"
+import { recordApiUsage } from "@/lib/data-collection"
 
 export async function POST(request: NextRequest) {
+  const startTime = Date.now()
+  let sessionId: string | undefined
+  let statusCode = 200
+  let responseData: any = null
+
   try {
-    const { category, previousQuestions } = await request.json()
+    const body = await request.json()
+    const { category, previousQuestions, sessionId: providedSessionId } = body
+    sessionId = providedSessionId
 
     if (!category) {
-      return NextResponse.json({ error: "Missing category" }, { status: 400 })
+      statusCode = 400
+      const errorResponse = { error: "Missing category" }
+      responseData = errorResponse
+
+      await recordApiUsage({
+        sessionId,
+        endpoint: "/api/generate-question",
+        requestType: "POST",
+        requestData: {},
+        responseData: errorResponse,
+        statusCode: 400,
+        responseTimeMs: Date.now() - startTime,
+      }).catch(console.error)
+
+      return NextResponse.json(errorResponse, { status: 400 })
     }
 
     const apiKey = process.env.OPENAI_API_KEY
@@ -91,6 +113,20 @@ Example format: {"question": "What is the capital of France?", "correctAnswer": 
           : 5,
       }
 
+      responseData = question
+      statusCode = 200
+
+      // Track API usage
+      await recordApiUsage({
+        sessionId,
+        endpoint: "/api/generate-question",
+        requestType: "POST",
+        requestData: { category, hasPreviousQuestions: !!(previousQuestions && previousQuestions.length > 0) },
+        responseData: { hasQuestion: true, difficulty: question.difficulty },
+        statusCode: 200,
+        responseTimeMs: Date.now() - startTime,
+      }).catch(console.error)
+
       return NextResponse.json(question)
     } catch (parseError) {
       console.error("Failed to parse OpenAI response:", content, parseError)
@@ -99,7 +135,20 @@ Example format: {"question": "What is the capital of France?", "correctAnswer": 
   } catch (error) {
     console.error("Error generating question:", error)
     const errorMessage = error instanceof Error ? error.message : "Internal server error"
-    return NextResponse.json({ error: errorMessage }, { status: 500 })
+    statusCode = 500
+    responseData = { error: errorMessage }
+
+    await recordApiUsage({
+      sessionId,
+      endpoint: "/api/generate-question",
+      requestType: "POST",
+      requestData: {},
+      responseData: { error: errorMessage },
+      statusCode: 500,
+      responseTimeMs: Date.now() - startTime,
+    }).catch(console.error)
+
+    return NextResponse.json(responseData, { status: 500 })
   }
 }
 

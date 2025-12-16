@@ -1,11 +1,34 @@
 import { NextRequest, NextResponse } from "next/server"
+import { recordApiUsage } from "@/lib/data-collection"
 
 export async function POST(request: NextRequest) {
+  const startTime = Date.now()
+  let sessionId: string | undefined
+  let statusCode = 200
+  let responseData: any = null
+
   try {
-    const { userAnswer, correctAnswer, includeExplanation } = await request.json()
+    const body = await request.json()
+    const { userAnswer, correctAnswer, includeExplanation, sessionId: providedSessionId, trackingData } = body
+    sessionId = providedSessionId
 
     if (!userAnswer || !correctAnswer) {
-      return NextResponse.json({ error: "Missing userAnswer or correctAnswer" }, { status: 400 })
+      statusCode = 400
+      const errorResponse = { error: "Missing userAnswer or correctAnswer" }
+      responseData = errorResponse
+      
+      // Track API usage
+      await recordApiUsage({
+        sessionId,
+        endpoint: "/api/compare-answer",
+        requestType: "POST",
+        requestData: { hasUserAnswer: !!userAnswer, hasCorrectAnswer: !!correctAnswer },
+        responseData: errorResponse,
+        statusCode: 400,
+        responseTimeMs: Date.now() - startTime,
+      }).catch(console.error)
+      
+      return NextResponse.json(errorResponse, { status: 400 })
     }
 
     // Always use API for answer comparison
@@ -37,7 +60,7 @@ export async function POST(request: NextRequest) {
           },
         ],
         temperature: 0.3,
-        max_tokens: 150,
+        max_tokens: 1000,
       }),
     })
 
@@ -75,7 +98,21 @@ export async function POST(request: NextRequest) {
       // Only include explanation for incorrect answers
       const explanation = includeExplanation && !isCorrect && parsed.explanation ? parsed.explanation : undefined
 
-      return NextResponse.json({ score, isCorrect, explanation })
+      responseData = { score, isCorrect, explanation }
+      statusCode = 200
+
+      // Track API usage
+      await recordApiUsage({
+        sessionId,
+        endpoint: "/api/compare-answer",
+        requestType: "POST",
+        requestData: { hasUserAnswer: true, hasCorrectAnswer: true, includeExplanation },
+        responseData: { score, isCorrect, hasExplanation: !!explanation },
+        statusCode: 200,
+        responseTimeMs: Date.now() - startTime,
+      }).catch(console.error)
+
+      return NextResponse.json(responseData)
     } catch (parseError) {
       console.error("Failed to parse OpenAI response:", content, parseError)
       // Fallback: try to extract score from text if JSON parsing fails
@@ -92,7 +129,21 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error("Error comparing answers:", error)
     const errorMessage = error instanceof Error ? error.message : "Internal server error"
-    return NextResponse.json({ error: errorMessage }, { status: 500 })
+    statusCode = 500
+    responseData = { error: errorMessage }
+
+    // Track API usage error
+    await recordApiUsage({
+      sessionId,
+      endpoint: "/api/compare-answer",
+      requestType: "POST",
+      requestData: {},
+      responseData: { error: errorMessage },
+      statusCode: 500,
+      responseTimeMs: Date.now() - startTime,
+    }).catch(console.error)
+
+    return NextResponse.json(responseData, { status: 500 })
   }
 }
 

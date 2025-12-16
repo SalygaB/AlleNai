@@ -9,6 +9,7 @@ import { QuizInterface } from "@/components/QuizInterface"
 import { RememberGame } from "@/components/RememberGame"
 import { AudioPlayer } from "@/components/AudioPlayer"
 import { ThemeToggle } from "@/components/ThemeToggle"
+import { CustomQuestionModal } from "@/components/CustomQuestionModal"
 import { useTheme } from "next-themes"
 import { Category, QUESTIONS, CATEGORY_NAMES, Question } from "@/lib/questions"
 import { QuizState, createInitialQuizState, isQuizComplete } from "@/lib/quiz-state"
@@ -87,13 +88,40 @@ export default function QuizChatbotPage() {
   const [customCategoryList, setCustomCategoryList] = useState("")
   const [loadedQuestions, setLoadedQuestions] = useState<Record<Category, Question[]>>(QUESTIONS)
   const [questionStats, setQuestionStats] = useState<Record<string, { correct: number; incorrect: number }>>({})
-  const [showCSVEditor, setShowCSVEditor] = useState(false)
-  const [csvContent, setCsvContent] = useState("")
+  const [showCustomQuestionModal, setShowCustomQuestionModal] = useState(false)
+  const [sessionId, setSessionId] = useState<string | null>(null)
+  const [currentQuizAttemptId, setCurrentQuizAttemptId] = useState<number | null>(null)
+  const [quizStartTime, setQuizStartTime] = useState<number | null>(null)
   const mathPunishmentAudioRef = useRef<HTMLAudioElement | null>(null)
   const chatEndRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     setMounted(true)
+    
+    // Initialize session
+    const initSession = async () => {
+      try {
+        const savedSessionId = localStorage.getItem("sessionId")
+        const response = await fetch("/api/track", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "session",
+            data: { sessionId: savedSessionId },
+          }),
+        })
+        if (response.ok) {
+          const data = await response.json()
+          const newSessionId = data.sessionId
+          setSessionId(newSessionId)
+          localStorage.setItem("sessionId", newSessionId)
+        }
+      } catch (error) {
+        console.error("Error initializing session:", error)
+      }
+    }
+    initSession()
+    
     // Load leaderboard from localStorage
     const saved = localStorage.getItem("aiLivesLeaderboard")
     if (saved) {
@@ -134,24 +162,27 @@ export default function QuizChatbotPage() {
       }
     }
     
-    // Load CSV content for editor
-    const savedCSV = localStorage.getItem("csvContent")
-    if (savedCSV) {
-      setCsvContent(savedCSV)
-    } else {
-      fetch("/questions.csv")
-        .then((res) => res.text())
-        .then((text) => {
-          setCsvContent(text)
-          localStorage.setItem("csvContent", text)
-        })
-        .catch((e) => console.error("Error loading CSV content:", e))
-    }
-    
     // Load questions from CSV
     loadQuestionsFromCSV().then((questions) => {
       if (Object.keys(questions).length > 0) {
-        setLoadedQuestions(questions)
+        // Check for custom questions in localStorage and merge
+        const savedCustomQuestions = localStorage.getItem("customQuestions")
+        if (savedCustomQuestions) {
+          try {
+            const customQuestions = JSON.parse(savedCustomQuestions) as Record<Category, Question[]>
+            // Merge: custom questions override CSV questions
+            const merged: Record<Category, Question[]> = { ...questions }
+            for (const category in customQuestions) {
+              merged[category as Category] = customQuestions[category as Category] || questions[category as Category] || []
+            }
+            setLoadedQuestions(merged)
+          } catch (e) {
+            console.error("Error loading custom questions:", e)
+            setLoadedQuestions(questions)
+          }
+        } else {
+          setLoadedQuestions(questions)
+        }
       }
     }).catch((e) => {
       console.error("Error loading questions from CSV, using default:", e)
@@ -168,6 +199,109 @@ export default function QuizChatbotPage() {
       return
     }
   }, [isAlive])
+
+  // Track quiz completion
+  useEffect(() => {
+    const checkQuizCompletion = async () => {
+      if (!quizState.isActive || !sessionId || !currentQuizAttemptId) return
+      
+      // Check if quiz is complete (no more questions or user closed)
+      const useAPI = useBrandNewAPIQuestions || quizState.category === "random" || quizState.category?.startsWith("custom_")
+      const totalQuestions = useAPI && quizState.apiGeneratedQuestions
+        ? quizState.apiGeneratedQuestions.length
+        : quizState.category
+        ? (loadedQuestions[quizState.category as Category]?.length || 0)
+        : 0
+      
+      const isComplete = quizState.currentQuestionIndex >= totalQuestions || 
+                         quizState.answers.length >= totalQuestions
+      
+      if (isComplete && quizState.answers.length > 0) {
+        const correctAnswers = quizState.answers.filter(a => a.isCorrect).length
+        const maxStreak = Math.max(...quizState.answers.map((a, i) => {
+          let streak = 0
+          for (let j = i; j >= 0; j--) {
+            if (quizState.answers[j]?.isCorrect) streak++
+            else break
+          }
+          return streak
+        }), 0)
+        
+        const score = (correctAnswers / quizState.answers.length) * 100
+        
+        try {
+          await fetch("/api/track", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "quiz_complete",
+              data: {
+                attemptId: currentQuizAttemptId,
+                totalQuestions: quizState.answers.length,
+                correctAnswers,
+                score,
+                streak: quizState.streak,
+                maxStreak,
+              },
+            }),
+          })
+          
+          // Update performance metrics
+          if (quizState.category) {
+            await fetch("/api/track", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "performance",
+                data: {
+                  sessionId,
+                  categoryName: quizState.category,
+                  totalQuestions: quizState.answers.length,
+                  correctAnswers,
+                  averageScore: score / 100,
+                  averageDifficulty: quizState.answers.reduce((sum, a, i) => {
+                    const q = useAPI && quizState.apiGeneratedQuestions
+                      ? quizState.apiGeneratedQuestions[i]
+                      : loadedQuestions[quizState.category as Category]?.[i]
+                    return sum + (q?.difficulty || 5)
+                  }, 0) / quizState.answers.length,
+                  bestStreak: maxStreak,
+                },
+              }),
+            }).catch(console.error)
+          }
+        } catch (error) {
+          console.error("Error tracking quiz completion:", error)
+        }
+        
+        setCurrentQuizAttemptId(null)
+        setQuizStartTime(null)
+      }
+    }
+    
+    checkQuizCompletion()
+  }, [quizState.isActive, quizState.currentQuestionIndex, quizState.answers.length, sessionId, currentQuizAttemptId])
+
+  // Track pet stats when pet dies
+  useEffect(() => {
+    if (!isAlive && deathTime && sessionId) {
+      const lifetime = Math.floor((deathTime - birthTime) / 1000)
+      const deaths = killStreak + 1
+      
+      fetch("/api/track", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "pet_stats",
+          data: {
+            sessionId,
+            lifetimeSeconds: lifetime,
+            deaths,
+          },
+        }),
+      }).catch(console.error)
+    }
+  }, [isAlive, deathTime, sessionId, birthTime, killStreak])
 
   // Initialize math punishment audio
   useEffect(() => {
@@ -218,6 +352,8 @@ export default function QuizChatbotPage() {
           setShowNameInput(true)
           // Reset answered questions for new lifetime
           setAnsweredQuestions(new Set())
+          // Also reset quiz state
+          setQuizState(createInitialQuizState())
         } else if (newStats.mood < 30 || newStats.hunger < 20) {
           setPetMood("sad")
         } else if (newStats.mood > 70 && newStats.hunger > 50) {
@@ -243,14 +379,28 @@ export default function QuizChatbotPage() {
     setChatHistory((prev) => [...prev, newMessage])
   }
 
+  // Fisher-Yates shuffle algorithm
+  const shuffleArray = <T,>(array: T[]): T[] => {
+    const shuffled = [...array]
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
+    }
+    return shuffled
+  }
+
   const getAvailableQuestions = (category: Category | string): Question[] => {
     const allQuestions = category.startsWith("custom_") 
       ? (customCategories[category] || [])
       : (loadedQuestions[category as Category] || [])
-    return allQuestions.filter((_, index) => {
-      const questionKey = `${category}_${index}`
-      return !answeredQuestions.has(questionKey)
+    const filtered = allQuestions.filter((q, index) => {
+      // Check both question text and index keys
+      const questionTextKey = `${category}_${q.question}`
+      const questionIndexKey = `${category}_${index}`
+      return !answeredQuestions.has(questionTextKey) && !answeredQuestions.has(questionIndexKey)
     })
+    // Shuffle available questions to avoid predictable order
+    return shuffleArray(filtered)
   }
 
   const generateQuestionViaAPI = async (category: Category | string, previousQuestions: string[] = []): Promise<Question> => {
@@ -261,6 +411,7 @@ export default function QuizChatbotPage() {
         body: JSON.stringify({
           category,
           previousQuestions,
+          sessionId,
         }),
       })
 
@@ -287,6 +438,31 @@ export default function QuizChatbotPage() {
     // Also use API if brand new API questions toggle is on
     const useAPI = useBrandNewAPIQuestions || category === "random" || category.startsWith("custom_")
     
+    // Track quiz start
+    if (sessionId) {
+      try {
+        const response = await fetch("/api/track", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "quiz_start",
+            data: {
+              sessionId,
+              categoryName: category,
+              isApiGenerated: useAPI,
+            },
+          }),
+        })
+        if (response.ok) {
+          const data = await response.json()
+          setCurrentQuizAttemptId(data.attemptId)
+          setQuizStartTime(Date.now())
+        }
+      } catch (error) {
+        console.error("Error tracking quiz start:", error)
+      }
+    }
+    
     if (useAPI) {
       try {
         const firstQuestion = await generateQuestionViaAPI(category, [])
@@ -312,6 +488,15 @@ export default function QuizChatbotPage() {
     if (availableQuestions.length === 0) {
       const categoryName = CATEGORY_NAMES[category as Category]
       addChatMessage(`No more questions available in ${categoryName}!`, "ai")
+      // Reset answered questions for this category to allow replay
+      setAnsweredQuestions((prev) => {
+        const updated = new Set(prev)
+        const allQuestions = loadedQuestions[category as Category] || []
+        for (let i = 0; i < allQuestions.length; i++) {
+          updated.delete(`${category}_${i}`)
+        }
+        return updated
+      })
       return
     }
     
@@ -373,6 +558,7 @@ export default function QuizChatbotPage() {
           userAnswer: answer,
           correctAnswer: currentQuestion.correctAnswer,
           includeExplanation: showExplanations, // Will only return explanation for incorrect answers
+          sessionId,
         }),
       })
 
@@ -395,6 +581,30 @@ export default function QuizChatbotPage() {
 
       const { isCorrect, score } = responseData
       const correctAnswer = currentQuestion.correctAnswer
+
+      // Track answer submission
+      if (sessionId && currentQuizAttemptId) {
+        const timeTaken = quizStartTime ? Math.floor((Date.now() - quizStartTime) / 1000) : undefined
+        fetch("/api/track", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "answer",
+            data: {
+              quizAttemptId: currentQuizAttemptId,
+              questionText: currentQuestion.question,
+              userAnswer: answer,
+              correctAnswer,
+              isCorrect,
+              score: score || (isCorrect ? 1 : 0),
+              explanation: responseData.explanation,
+              difficulty: currentQuestion.difficulty,
+              timeTakenSeconds: timeTaken,
+            },
+          }),
+        }).catch(console.error)
+        setQuizStartTime(Date.now()) // Reset for next question
+      }
 
       // Add question and answer to chat
       const resultMessage = isCorrect 
@@ -454,9 +664,15 @@ export default function QuizChatbotPage() {
         }
       }
 
-      // Mark question as answered
-      const questionKey = `${quizState.category}_${originalIndex}`
-      setAnsweredQuestions((prev) => new Set([...prev, questionKey]))
+      // Mark question as answered using both question text and index for reliability
+      const questionTextKey = `${quizState.category}_${currentQuestion.question}`
+      const questionIndexKey = `${quizState.category}_${originalIndex}`
+      setAnsweredQuestions((prev) => {
+        const updated = new Set(prev)
+        updated.add(questionTextKey)
+        updated.add(questionIndexKey) // Keep index key for backward compatibility
+        return updated
+      })
       
       // Update question statistics
       const statsKey = `${quizState.category}_${currentQuestion.question}_${currentQuestion.correctAnswer}`
@@ -593,9 +809,10 @@ export default function QuizChatbotPage() {
       originalIndex = currentQuestionData.originalIndex
     }
 
-    // Mark question as answered (incorrect)
-    const questionKey = `${quizState.category}_${originalIndex}`
-    const updatedAnsweredQuestions = new Set([...answeredQuestions, questionKey])
+    // Mark question as answered (incorrect) using both question text and index
+    const questionTextKey = `${quizState.category}_${currentQuestion.question}`
+    const questionIndexKey = `${quizState.category}_${originalIndex}`
+    const updatedAnsweredQuestions = new Set([...answeredQuestions, questionTextKey, questionIndexKey])
     setAnsweredQuestions(updatedAnsweredQuestions)
 
     // Add skip message to chat
@@ -659,8 +876,10 @@ export default function QuizChatbotPage() {
         const availableQuestions = allQuestions
           .map((q, idx) => ({ question: q, originalIndex: idx }))
           .filter((item) => {
-            const qKey = `${quizState.category}_${item.originalIndex}`
-            return !updatedAnsweredQuestions.has(qKey)
+            // Check both question text and index keys
+            const questionTextKey = `${quizState.category}_${item.question.question}`
+            const questionIndexKey = `${quizState.category}_${item.originalIndex}`
+            return !updatedAnsweredQuestions.has(questionTextKey) && !updatedAnsweredQuestions.has(questionIndexKey)
           })
         
         if (availableQuestions.length === 0) {
@@ -668,10 +887,10 @@ export default function QuizChatbotPage() {
           setQuizState(createInitialQuizState())
           return
         }
-
+        
         setQuizState((prev) => ({
           ...prev,
-          currentQuestionIndex: newQuestionIndex,
+          currentQuestionIndex: newQuestionIndex % availableQuestions.length,
           score: newScore,
           streak: newStreak,
         }))
@@ -729,8 +948,10 @@ export default function QuizChatbotPage() {
       const availableQuestions = allQuestions
         .map((q, idx) => ({ question: q, originalIndex: idx }))
         .filter((item) => {
-          const questionKey = `${quizState.category}_${item.originalIndex}`
-          return !answeredQuestions.has(questionKey)
+          // Check both question text and index keys
+          const questionTextKey = `${quizState.category}_${item.question.question}`
+          const questionIndexKey = `${quizState.category}_${item.originalIndex}`
+          return !answeredQuestions.has(questionTextKey) && !answeredQuestions.has(questionIndexKey)
         })
       
       if (availableQuestions.length === 0) {
@@ -739,9 +960,10 @@ export default function QuizChatbotPage() {
         return
       }
 
+      // Shuffle to avoid predictable order (questions are already shuffled in QuizInterface)
       setQuizState((prev) => ({
         ...prev,
-        currentQuestionIndex: newQuestionIndex,
+        currentQuestionIndex: newQuestionIndex % availableQuestions.length,
         score: newScore,
         streak: newStreak,
       }))
@@ -781,7 +1003,7 @@ export default function QuizChatbotPage() {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: customQuestion }),
+        body: JSON.stringify({ message: customQuestion, sessionId }),
       })
 
       if (response.ok) {
@@ -880,7 +1102,7 @@ export default function QuizChatbotPage() {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message }),
+        body: JSON.stringify({ message, sessionId }),
       })
 
       if (response.ok) {
@@ -1221,6 +1443,27 @@ export default function QuizChatbotPage() {
           onComplete={handleRememberGameComplete}
         />
       )}
+
+      <CustomQuestionModal
+        isOpen={showCustomQuestionModal}
+        onClose={() => setShowCustomQuestionModal(false)}
+        onSave={(updatedQuestions) => {
+          const oldCount = Object.values(loadedQuestions).flat().length
+          setLoadedQuestions(updatedQuestions)
+          const newCount = Object.values(updatedQuestions).flat().length
+          const addedCount = newCount - oldCount
+          if (addedCount > 0) {
+            try {
+              localStorage.setItem("customQuestions", JSON.stringify(updatedQuestions))
+              addChatMessage(`Added ${addedCount} new question${addedCount > 1 ? "s" : ""}!`, "ai")
+            } catch (e) {
+              console.error("Error saving questions:", e)
+              addChatMessage("Questions added but failed to save to storage.", "ai")
+            }
+          }
+        }}
+        existingQuestions={loadedQuestions}
+      />
 
       <div className="mx-auto">
         <div className="flex justify-between items-center mb-8 max-w-7xl mx-auto gap-4">
@@ -1580,158 +1823,49 @@ export default function QuizChatbotPage() {
         <div className="max-w-7xl mx-auto mt-6">
           <Card className="bg-black/80 backdrop-blur border-zinc-800 p-6">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="text-xl font-bold text-zinc-100">CSV Questions Editor</h3>
+              <h3 className="text-xl font-bold text-zinc-100">Question Management</h3>
               <Button
-                onClick={() => setShowCSVEditor(!showCSVEditor)}
+                onClick={() => setShowCustomQuestionModal(true)}
                 className="bg-cyan-600 hover:bg-cyan-700 text-white"
               >
-                {showCSVEditor ? "Hide Editor" : "Show Editor"}
+                Add Custom Questions
               </Button>
             </div>
-            {showCSVEditor ? (
-              <div className="space-y-4">
-                <div className="text-sm text-zinc-400 mb-2">
-                  Edit questions CSV. Format: category,order,difficulty,question,correctAnswer,hint
-                </div>
-                <textarea
-                  value={csvContent}
-                  onChange={(e) => setCsvContent(e.target.value)}
-                  className="w-full bg-zinc-900 border border-zinc-700 text-zinc-100 p-3 rounded-lg min-h-[300px] font-mono text-xs"
-                  spellCheck={false}
-                />
-                <div className="flex gap-2">
-                  <Button
-                    onClick={async () => {
-                      try {
-                        // Save to localStorage
-                        localStorage.setItem("csvContent", csvContent)
-                        // Create a blob URL to reload questions
-                        const blob = new Blob([csvContent], { type: "text/csv" })
-                        const url = URL.createObjectURL(blob)
-                        // Reload questions by parsing the CSV content directly
-                        const parseCSVLine = (line: string): string[] => {
-                          const result: string[] = []
-                          let current = ""
-                          let inQuotes = false
-                          
-                          for (let i = 0; i < line.length; i++) {
-                            const char = line[i]
-                            
-                            if (char === '"') {
-                              inQuotes = !inQuotes
-                            } else if (char === ',' && !inQuotes) {
-                              result.push(current.trim())
-                              current = ""
-                            } else {
-                              current += char
-                            }
-                          }
-                          
-                          result.push(current.trim())
-                          return result
-                        }
-                        
-                        const lines = csvContent.split("\n").filter(line => line.trim())
-                        const questionsByCategory: Record<string, Question[]> = {}
-                        
-                        for (let i = 0; i < lines.length; i++) {
-                          const line = lines[i]
-                          if (i === 0 && line.toLowerCase().startsWith("category")) continue
-                          
-                          const parts = parseCSVLine(line)
-                          if (parts.length < 5) continue
-                          
-                          const [category, orderStr, difficultyStr, question, correctAnswer, hint] = parts
-                          if (!category || !question || !correctAnswer) continue
-                          
-                          const order = parseInt(orderStr) || 0
-                          const difficulty = parseInt(difficultyStr) || 1
-                          
-                          if (!questionsByCategory[category]) {
-                            questionsByCategory[category] = []
-                          }
-                          
-                          questionsByCategory[category].push({
-                            question,
-                            correctAnswer,
-                            difficulty: Math.max(1, Math.min(15, difficulty)),
-                            hint: hint && hint.length > 0 ? hint : undefined,
-                            order,
-                          })
-                        }
-                        
-                        // Sort by order
-                        for (const category in questionsByCategory) {
-                          questionsByCategory[category].sort((a, b) => (a.order || 0) - (b.order || 0))
-                        }
-                        
-                        // Update loaded questions
-                        const updated: Record<Category, Question[]> = {} as Record<Category, Question[]>
-                        for (const category of Object.keys(CATEGORY_NAMES) as Category[]) {
-                          updated[category] = questionsByCategory[category] || []
-                        }
-                        setLoadedQuestions(updated)
-                        URL.revokeObjectURL(url)
-                        addChatMessage("CSV questions updated successfully!", "ai")
-                      } catch (e) {
-                        console.error("Error updating CSV:", e)
-                        addChatMessage("Error updating CSV questions.", "ai")
-                      }
-                    }}
-                    className="bg-green-600 hover:bg-green-700 text-white"
-                  >
-                    Save Changes
-                  </Button>
-                  <Button
-                    onClick={() => {
-                      fetch("/questions.csv")
-                        .then((res) => res.text())
-                        .then((text) => setCsvContent(text))
-                        .catch((e) => console.error("Error loading CSV:", e))
-                    }}
-                    className="bg-zinc-600 hover:bg-zinc-700 text-white"
-                  >
-                    Reset
-                  </Button>
-                </div>
+            <div className="space-y-4">
+              <div className="text-sm text-zinc-400 mb-4">
+                View question statistics. Use the button above to add custom questions through a popup interface.
               </div>
-            ) : (
-              <div className="space-y-4">
-                <div className="text-sm text-zinc-400 mb-4">
-                  View and edit questions from the CSV file. Questions show statistics for correct/incorrect answers.
-                </div>
-                <div className="max-h-[400px] overflow-y-auto">
-                  <table className="w-full text-sm">
-                    <thead className="sticky top-0 bg-zinc-900">
-                      <tr className="border-b border-zinc-700">
-                        <th className="text-left p-2 text-zinc-300">Category</th>
-                        <th className="text-left p-2 text-zinc-300">Question</th>
-                        <th className="text-center p-2 text-zinc-300">Correct</th>
-                        <th className="text-center p-2 text-zinc-300">Incorrect</th>
-                        <th className="text-center p-2 text-zinc-300">Difficulty</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {Object.entries(loadedQuestions).map(([category, questions]) =>
-                        questions.map((q, idx) => {
-                          const statsKey = `${category}_${q.question}_${q.correctAnswer}`
-                          const stats = questionStats[statsKey] || { correct: 0, incorrect: 0 }
-                          return (
-                            <tr key={`${category}-${idx}`} className="border-b border-zinc-800 hover:bg-zinc-900/50">
-                              <td className="p-2 text-zinc-400">{category}</td>
-                              <td className="p-2 text-zinc-200">{q.question}</td>
-                              <td className="p-2 text-center text-green-400">{stats.correct}</td>
-                              <td className="p-2 text-center text-red-400">{stats.incorrect}</td>
-                              <td className="p-2 text-center text-zinc-400">{q.difficulty}</td>
-                            </tr>
-                          )
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+              <div className="max-h-[400px] overflow-y-auto">
+                <table className="w-full text-sm">
+                  <thead className="sticky top-0 bg-zinc-900">
+                    <tr className="border-b border-zinc-700">
+                      <th className="text-left p-2 text-zinc-300">Category</th>
+                      <th className="text-left p-2 text-zinc-300">Question</th>
+                      <th className="text-center p-2 text-zinc-300">Correct</th>
+                      <th className="text-center p-2 text-zinc-300">Incorrect</th>
+                      <th className="text-center p-2 text-zinc-300">Difficulty</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries(loadedQuestions).map(([category, questions]) =>
+                      questions.map((q, idx) => {
+                        const statsKey = `${category}_${q.question}_${q.correctAnswer}`
+                        const stats = questionStats[statsKey] || { correct: 0, incorrect: 0 }
+                        return (
+                          <tr key={`${category}-${idx}`} className="border-b border-zinc-800 hover:bg-zinc-900/50">
+                            <td className="p-2 text-zinc-400">{category}</td>
+                            <td className="p-2 text-zinc-200">{q.question}</td>
+                            <td className="p-2 text-center text-green-400">{stats.correct}</td>
+                            <td className="p-2 text-center text-red-400">{stats.incorrect}</td>
+                            <td className="p-2 text-center text-zinc-400">{q.difficulty}</td>
+                          </tr>
+                        )
+                      })
+                    )}
+                  </tbody>
+                </table>
               </div>
-            )}
+            </div>
           </Card>
         </div>
 

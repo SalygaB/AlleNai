@@ -44,17 +44,32 @@ export function QuizInterface({ category, quizState, onAnswerSubmit, onNext, onC
     : (loadedQuestions?.[category as Category] || QUESTIONS[category as Category] || [])
   
   // Filter out answered questions for non-API modes and map with original indices
+  // Use question text as key for better tracking after shuffling
   const availableQuestions = useAPI
     ? allQuestions.map((q, idx) => ({ question: q, originalIndex: idx }))
     : allQuestions
         .map((q, idx) => ({ question: q, originalIndex: idx }))
         .filter((item) => {
-          const questionKey = `${category}_${item.originalIndex}`
-          return !answeredQuestions.has(questionKey)
+          // Use question text as key for more reliable tracking
+          const questionKey = `${category}_${item.question.question}`
+          const indexKey = `${category}_${item.originalIndex}`
+          // Check both keys for backward compatibility
+          return !answeredQuestions.has(questionKey) && !answeredQuestions.has(indexKey)
         })
   
-  const questions = availableQuestions.map(item => item.question)
-  const currentQuestion = availableQuestions[quizState.currentQuestionIndex]?.question || null
+  // Shuffle available questions to avoid predictable order
+  const shuffleArray = <T,>(array: T[]): T[] => {
+    const shuffled = [...array]
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
+    }
+    return shuffled
+  }
+  
+  const shuffledQuestions = shuffleArray(availableQuestions)
+  const questions = shuffledQuestions.map(item => item.question)
+  const currentQuestion = shuffledQuestions[quizState.currentQuestionIndex]?.question || null
   const progress = getProgress(quizState, availableQuestions.length)
   const completed = isQuizComplete(quizState, availableQuestions.length)
 

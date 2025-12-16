@@ -22,14 +22,25 @@ function parseCSVLine(line: string): string[] {
   return result
 }
 
+// Load questions from database via API
 export async function loadQuestionsFromCSV(): Promise<Record<Category, Question[]>> {
   try {
-    const response = await fetch("/questions.csv")
-    if (!response.ok) {
+    // Try to load from database first
+    const response = await fetch("/api/questions")
+    if (response.ok) {
+      const data = await response.json()
+      if (data.questions && Object.keys(data.questions).length > 0) {
+        return data.questions
+      }
+    }
+    
+    // Fallback to CSV if database is not available
+    const csvResponse = await fetch("/questions.csv")
+    if (!csvResponse.ok) {
       throw new Error("Failed to load questions.csv")
     }
     
-    const csvText = await response.text()
+    const csvText = await csvResponse.text()
     const lines = csvText.split("\n").filter(line => line.trim())
     
     const questionsByCategory: Record<string, Question[]> = {}
@@ -78,7 +89,7 @@ export async function loadQuestionsFromCSV(): Promise<Record<Category, Question[
     
     return result
   } catch (error) {
-    console.error("Error loading questions from CSV:", error)
+    console.error("Error loading questions:", error)
     // Return empty object on error - fallback to hardcoded questions
     return {} as Record<Category, Question[]>
   }
