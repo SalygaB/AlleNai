@@ -1,0 +1,86 @@
+import { Category, Question, CATEGORY_NAMES } from "./questions"
+
+function parseCSVLine(line: string): string[] {
+  const result: string[] = []
+  let current = ""
+  let inQuotes = false
+  
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i]
+    
+    if (char === '"') {
+      inQuotes = !inQuotes
+    } else if (char === ',' && !inQuotes) {
+      result.push(current.trim())
+      current = ""
+    } else {
+      current += char
+    }
+  }
+  
+  result.push(current.trim())
+  return result
+}
+
+export async function loadQuestionsFromCSV(): Promise<Record<Category, Question[]>> {
+  try {
+    const response = await fetch("/questions.csv")
+    if (!response.ok) {
+      throw new Error("Failed to load questions.csv")
+    }
+    
+    const csvText = await response.text()
+    const lines = csvText.split("\n").filter(line => line.trim())
+    
+    const questionsByCategory: Record<string, Question[]> = {}
+    
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]
+      
+      // Skip header line
+      if (i === 0 && line.toLowerCase().startsWith("category")) {
+        continue
+      }
+      
+      const parts = parseCSVLine(line)
+      if (parts.length < 5) continue
+      
+      const [category, orderStr, difficultyStr, question, correctAnswer, hint] = parts
+      
+      if (!category || !question || !correctAnswer) continue
+      
+      const order = parseInt(orderStr) || 0
+      const difficulty = parseInt(difficultyStr) || 1
+      
+      if (!questionsByCategory[category]) {
+        questionsByCategory[category] = []
+      }
+      
+      questionsByCategory[category].push({
+        question,
+        correctAnswer,
+        difficulty: Math.max(1, Math.min(15, difficulty)),
+        hint: hint && hint.length > 0 ? hint : undefined,
+        order,
+      })
+    }
+    
+    // Sort by order within each category
+    for (const category in questionsByCategory) {
+      questionsByCategory[category].sort((a, b) => (a.order || 0) - (b.order || 0))
+    }
+    
+    // Ensure all categories exist (fill missing ones with empty arrays)
+    const result: Record<Category, Question[]> = {} as Record<Category, Question[]>
+    for (const category of Object.keys(CATEGORY_NAMES) as Category[]) {
+      result[category] = questionsByCategory[category] || []
+    }
+    
+    return result
+  } catch (error) {
+    console.error("Error loading questions from CSV:", error)
+    // Return empty object on error - fallback to hardcoded questions
+    return {} as Record<Category, Question[]>
+  }
+}
+
