@@ -313,3 +313,36 @@ export async function saveCustomQuestion(data: {
     return null;
   }
 }
+
+// Record location click
+export async function recordLocationClick(data: {
+  sessionId: string;
+  latitude: number;
+  longitude: number;
+  locationName?: string;
+  country?: string;
+  administrativeArea?: string;
+  locality?: string;
+  geocodingData?: any;
+}): Promise<void> {
+  try {
+    await query(
+      `INSERT INTO location_clicks 
+       (session_id, latitude, longitude, location_name, country, 
+        administrative_area, locality, geocoding_data)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        data.sessionId,
+        data.latitude,
+        data.longitude,
+        data.locationName || null,
+        data.country || null,
+        data.administrativeArea || null,
+        data.locality || null,
+        data.geocodingData ? JSON.stringify(data.geocodingData) : null,
+      ]
+    );
+  } catch (error) {
+    console.error('Error recording location click:', error);
+  }
+}

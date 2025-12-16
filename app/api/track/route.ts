@@ -9,6 +9,7 @@ import {
   recordApiUsage,
   updatePetStats,
   saveCustomQuestion,
+  recordLocationClick,
 } from '@/lib/data-collection';
 
 // Track quiz attempt start
@@ -129,6 +130,21 @@ export async function POST(request: NextRequest) {
           orderIndex: data.orderIndex,
         });
         return NextResponse.json({ success: true, questionId, sessionId });
+      }
+
+      case 'location_click': {
+        const sessionId = await getOrCreateSession(data?.sessionId);
+        await recordLocationClick({
+          sessionId,
+          latitude: data.latitude,
+          longitude: data.longitude,
+          locationName: data.locationName,
+          country: data.country,
+          administrativeArea: data.administrativeArea,
+          locality: data.locality,
+          geocodingData: data.geocodingData,
+        });
+        return NextResponse.json({ success: true, sessionId });
       }
 
       default:

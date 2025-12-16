@@ -126,6 +126,20 @@ CREATE TABLE IF NOT EXISTS api_usage (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Location clicks tracking table
+CREATE TABLE IF NOT EXISTS location_clicks (
+    id SERIAL PRIMARY KEY,
+    session_id VARCHAR(255) NOT NULL REFERENCES user_sessions(session_id) ON DELETE CASCADE,
+    latitude DECIMAL(10, 8) NOT NULL,
+    longitude DECIMAL(11, 8) NOT NULL,
+    location_name VARCHAR(255),
+    country VARCHAR(100),
+    administrative_area VARCHAR(100),
+    locality VARCHAR(100),
+    geocoding_data JSONB,
+    clicked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Indexes for performance
 CREATE INDEX IF NOT EXISTS idx_questions_category ON questions(category_id);
 CREATE INDEX IF NOT EXISTS idx_questions_difficulty ON questions(difficulty);
@@ -140,6 +154,9 @@ CREATE INDEX IF NOT EXISTS idx_performance_metrics_category ON performance_metri
 CREATE INDEX IF NOT EXISTS idx_custom_questions_session ON custom_questions(session_id);
 CREATE INDEX IF NOT EXISTS idx_api_usage_session ON api_usage(session_id);
 CREATE INDEX IF NOT EXISTS idx_api_usage_created ON api_usage(created_at);
+CREATE INDEX IF NOT EXISTS idx_location_clicks_session ON location_clicks(session_id);
+CREATE INDEX IF NOT EXISTS idx_location_clicks_created ON location_clicks(clicked_at);
+CREATE INDEX IF NOT EXISTS idx_location_clicks_location ON location_clicks(location_name);
 
 -- Function to update updated_at timestamp
 CREATE OR REPLACE FUNCTION update_updated_at_column()

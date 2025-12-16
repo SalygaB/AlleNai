@@ -5,17 +5,17 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { X, Plus, Trash2 } from "lucide-react"
-import { Category, Question, CATEGORY_NAMES } from "@/lib/questions"
+import { Question, QuestionsByCategory, CATEGORIES } from "@/lib/questions"
 
 interface CustomQuestionModalProps {
   isOpen: boolean
   onClose: () => void
-  onSave: (questions: Record<Category, Question[]>) => void
-  existingQuestions: Record<Category, Question[]>
+  onSave: (questions: QuestionsByCategory) => void
+  existingQuestions: QuestionsByCategory
 }
 
 interface QuestionForm {
-  category: Category
+  category: string
   question: string
   correctAnswer: string
   difficulty: number
@@ -56,7 +56,7 @@ export function CustomQuestionModal({ isOpen, onClose, onSave, existingQuestions
     const newQuestion: Question = {
       question: formData.question.trim(),
       correctAnswer: formData.correctAnswer.trim(),
-      difficulty: Math.max(1, Math.min(15, formData.difficulty)),
+      difficulty: Math.max(1, Math.min(5, formData.difficulty)),
       hint: formData.hint.trim() || undefined,
       order: questions.length,
     }
@@ -97,7 +97,7 @@ export function CustomQuestionModal({ isOpen, onClose, onSave, existingQuestions
     onClose()
   }
 
-  const handleCategoryChange = (category: Category) => {
+  const handleCategoryChange = (category: string) => {
     setFormData({ ...formData, category })
     setQuestions([])
   }
@@ -117,12 +117,12 @@ export function CustomQuestionModal({ isOpen, onClose, onSave, existingQuestions
             <label className="block text-sm font-medium text-zinc-300 mb-2">Category</label>
             <select
               value={formData.category}
-              onChange={(e) => handleCategoryChange(e.target.value as Category)}
+              onChange={(e) => handleCategoryChange(e.target.value)}
               className="w-full bg-zinc-900 border border-zinc-700 text-zinc-100 px-3 py-2 rounded-lg"
             >
-              {(Object.keys(CATEGORY_NAMES) as Category[]).map((cat) => (
-                <option key={cat} value={cat}>
-                  {CATEGORY_NAMES[cat]}
+              {CATEGORIES.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
                 </option>
               ))}
             </select>
@@ -166,11 +166,11 @@ export function CustomQuestionModal({ isOpen, onClose, onSave, existingQuestions
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-zinc-300 mb-2">Difficulty (1-15)</label>
+              <label className="block text-sm font-medium text-zinc-300 mb-2">Difficulty (1-5)</label>
               <Input
                 type="number"
                 min="1"
-                max="15"
+                max="5"
                 value={formData.difficulty}
                 onChange={(e) => setFormData({ ...formData, difficulty: parseInt(e.target.value) || 1 })}
                 className="bg-zinc-900 border-zinc-700 text-zinc-100"
@@ -223,7 +223,7 @@ export function CustomQuestionModal({ isOpen, onClose, onSave, existingQuestions
                       {q.hint && (
                         <div className="text-xs text-zinc-500 mt-1">Hint: {q.hint}</div>
                       )}
-                      <div className="text-xs text-zinc-500 mt-1">Difficulty: {q.difficulty}/15</div>
+                      <div className="text-xs text-zinc-500 mt-1">Difficulty: {q.difficulty}/5</div>
                     </div>
                     <Button
                       onClick={() => handleRemoveQuestion(index)}

@@ -12,8 +12,11 @@
    ```env
    DATABASE_URL=postgresql://username:password@localhost:5432/chatbotv2
    OPENAI_API_KEY=your_openai_api_key_here
+   NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=your_google_maps_api_key_here
    NODE_ENV=development
    ```
+   
+   Note: A default Google Maps API key is configured in the code. For production, set `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` in your environment variables.
 
 3. **Create PostgreSQL database**:
    ```bash

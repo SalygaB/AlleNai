@@ -10,8 +10,11 @@ import { RememberGame } from "@/components/RememberGame"
 import { AudioPlayer } from "@/components/AudioPlayer"
 import { ThemeToggle } from "@/components/ThemeToggle"
 import { CustomQuestionModal } from "@/components/CustomQuestionModal"
+import { CategoryManagementModal } from "@/components/CategoryManagementModal"
+import { Map3D } from "@/components/Map3D"
+import { LocationConfirmDialog } from "@/components/LocationConfirmDialog"
 import { useTheme } from "next-themes"
-import { Category, QUESTIONS, CATEGORY_NAMES, Question } from "@/lib/questions"
+import { QUESTIONS, CATEGORIES, Question, QuestionsByCategory, getCategoryName, getQuestions, CategoryConfig } from "@/lib/questions"
 import { QuizState, createInitialQuizState, isQuizComplete } from "@/lib/quiz-state"
 import { isGreeting } from "@/lib/greetings"
 import { getRandomRudeResponse } from "@/lib/rude-responses"
@@ -86,12 +89,18 @@ export default function QuizChatbotPage() {
   const [killStreak, setKillStreak] = useState(0)
   const [customCategories, setCustomCategories] = useState<Record<string, Question[]>>({})
   const [customCategoryList, setCustomCategoryList] = useState("")
-  const [loadedQuestions, setLoadedQuestions] = useState<Record<Category, Question[]>>(QUESTIONS)
+  const [loadedQuestions, setLoadedQuestions] = useState<QuestionsByCategory>(QUESTIONS)
   const [questionStats, setQuestionStats] = useState<Record<string, { correct: number; incorrect: number }>>({})
   const [showCustomQuestionModal, setShowCustomQuestionModal] = useState(false)
+  const [showCategoryManagementModal, setShowCategoryManagementModal] = useState(false)
+  const [managedCategories, setManagedCategories] = useState<CategoryConfig[]>(CATEGORIES)
+  const [activeCategories, setActiveCategories] = useState<Set<string>>(new Set(CATEGORIES.map(c => c.id)))
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [currentQuizAttemptId, setCurrentQuizAttemptId] = useState<number | null>(null)
   const [quizStartTime, setQuizStartTime] = useState<number | null>(null)
+  const [chatbotVisibleDuringQuiz, setChatbotVisibleDuringQuiz] = useState(true)
+  const [showLocationConfirm, setShowLocationConfirm] = useState(false)
+  const [pendingLocation, setPendingLocation] = useState<{ lat: number; lng: number; locationName?: string } | null>(null)
   const mathPunishmentAudioRef = useRef<HTMLAudioElement | null>(null)
   const chatEndRef = useRef<HTMLDivElement>(null)
 
@@ -152,6 +161,27 @@ export default function QuizChatbotPage() {
       }
     }
     
+    // Load active categories
+    const savedActiveCategories = localStorage.getItem("activeCategories")
+    if (savedActiveCategories) {
+      try {
+        const activeArray = JSON.parse(savedActiveCategories) as string[]
+        setActiveCategories(new Set(activeArray))
+      } catch (e) {
+        console.error("Error loading active categories:", e)
+      }
+    }
+    
+    // Load managed categories
+    const savedManagedCategories = localStorage.getItem("managedCategories")
+    if (savedManagedCategories) {
+      try {
+        setManagedCategories(JSON.parse(savedManagedCategories))
+      } catch (e) {
+        console.error("Error loading managed categories:", e)
+      }
+    }
+    
     // Load question statistics
     const savedStats = localStorage.getItem("questionStats")
     if (savedStats) {
@@ -169,11 +199,11 @@ export default function QuizChatbotPage() {
         const savedCustomQuestions = localStorage.getItem("customQuestions")
         if (savedCustomQuestions) {
           try {
-            const customQuestions = JSON.parse(savedCustomQuestions) as Record<Category, Question[]>
+            const customQuestions = JSON.parse(savedCustomQuestions) as QuestionsByCategory
             // Merge: custom questions override CSV questions
-            const merged: Record<Category, Question[]> = { ...questions }
+            const merged: QuestionsByCategory = { ...questions }
             for (const category in customQuestions) {
-              merged[category as Category] = customQuestions[category as Category] || questions[category as Category] || []
+              merged[category] = customQuestions[category] || questions[category] || []
             }
             setLoadedQuestions(merged)
           } catch (e) {
@@ -210,7 +240,7 @@ export default function QuizChatbotPage() {
       const totalQuestions = useAPI && quizState.apiGeneratedQuestions
         ? quizState.apiGeneratedQuestions.length
         : quizState.category
-        ? (loadedQuestions[quizState.category as Category]?.length || 0)
+        ? (loadedQuestions[quizState.category]?.length || 0)
         : 0
       
       const isComplete = quizState.currentQuestionIndex >= totalQuestions || 
@@ -262,7 +292,7 @@ export default function QuizChatbotPage() {
                   averageDifficulty: quizState.answers.reduce((sum, a, i) => {
                     const q = useAPI && quizState.apiGeneratedQuestions
                       ? quizState.apiGeneratedQuestions[i]
-                      : loadedQuestions[quizState.category as Category]?.[i]
+                      : (quizState.category ? loadedQuestions[quizState.category]?.[i] : undefined)
                     return sum + (q?.difficulty || 5)
                   }, 0) / quizState.answers.length,
                   bestStreak: maxStreak,
@@ -389,10 +419,10 @@ export default function QuizChatbotPage() {
     return shuffled
   }
 
-  const getAvailableQuestions = (category: Category | string): Question[] => {
+  const getAvailableQuestions = (category: string): Question[] => {
     const allQuestions = category.startsWith("custom_") 
       ? (customCategories[category] || [])
-      : (loadedQuestions[category as Category] || [])
+      : (getQuestions(category) || [])
     const filtered = allQuestions.filter((q, index) => {
       // Check both question text and index keys
       const questionTextKey = `${category}_${q.question}`
@@ -403,7 +433,7 @@ export default function QuizChatbotPage() {
     return shuffleArray(filtered)
   }
 
-  const generateQuestionViaAPI = async (category: Category | string, previousQuestions: string[] = []): Promise<Question> => {
+  const generateQuestionViaAPI = async (category: string, previousQuestions: string[] = [], locationHint?: string): Promise<Question> => {
     try {
       const response = await fetch("/api/generate-question", {
         method: "POST",
@@ -412,6 +442,7 @@ export default function QuizChatbotPage() {
           category,
           previousQuestions,
           sessionId,
+          locationHint,
         }),
       })
 
@@ -428,15 +459,169 @@ export default function QuizChatbotPage() {
     }
   }
 
-  const handleStartQuiz = async (category: Category | "random") => {
+  const handlePolygonSelect = async (polygon: { path: Array<{ lat: number; lng: number }> }) => {
+    if (!isAlive || controlsLocked || quizState.isActive) return
+
+    try {
+      addChatMessage(`Analyzing selected area...`, "ai")
+      
+      const response = await fetch("/api/analyze-area", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ polygon }),
+      })
+      
+      if (!response.ok) {
+        const errorData = await response.json()
+        throw new Error(errorData.error || "Failed to analyze area")
+      }
+      
+      const data = await response.json()
+      
+      // Display analysis in chat
+      const analysisMessage = `📍 Location Analysis: ${data.locationName}\n\n` +
+        `Area: ${data.areaKm2.toFixed(2)} km²\n` +
+        `Center: ${data.center.lat.toFixed(6)}°N, ${data.center.lng.toFixed(6)}°E\n` +
+        `Polygon Points: ${data.polygonPoints}\n\n` +
+        `Analysis:\n${data.analysis}`
+      
+      addChatMessage(analysisMessage, "ai")
+      
+      // Track polygon selection
+      if (sessionId) {
+        try {
+          await fetch("/api/track", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "polygon_select",
+              data: {
+                sessionId,
+                locationName: data.locationName,
+                country: data.country,
+                areaKm2: data.areaKm2,
+                polygonPoints: data.polygonPoints,
+                center: data.center,
+              },
+            }),
+          })
+        } catch (error) {
+          console.error("Error tracking polygon selection:", error)
+        }
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : "Unknown error"
+      addChatMessage(`Error analyzing area: ${errorMessage}`, "ai")
+    }
+  }
+
+  const handleConfirmLocation = async () => {
+    if (!pendingLocation) return
+
+    const { lat, lng, locationName } = pendingLocation
+    setShowLocationConfirm(false)
+
+    try {
+      addChatMessage(`Generating trivia about ${locationName}...`, "ai")
+      
+      const geocodeResponse = await fetch(`/api/geocode?lat=${lat}&lng=${lng}`)
+      const geocodeData = geocodeResponse.ok ? await geocodeResponse.json() : {}
+      const resolvedLocationName = geocodeData.locationName || locationName || "this location"
+      const country = geocodeData.country || null
+      const administrativeArea = geocodeData.administrativeArea || null
+      const locality = geocodeData.locality || null
+      
+      const question = await generateQuestionViaAPI(
+        "geoguesser", 
+        [], 
+        `about ${resolvedLocationName}${country ? ` (${country})` : ""}`
+      )
+      
+      // Track location click
+      if (sessionId) {
+        try {
+          await fetch("/api/track", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "location_click",
+              data: {
+                sessionId,
+                latitude: lat,
+                longitude: lng,
+                locationName: resolvedLocationName,
+                country,
+                administrativeArea,
+                locality,
+                geocodingData: geocodeData.geocodingData,
+              },
+            }),
+          })
+        } catch (error) {
+          console.error("Error tracking location click:", error)
+        }
+      }
+      
+      // Start quiz with this location-based question
+      setQuizState({
+        category: "geoguesser",
+        currentQuestionIndex: 0,
+        answers: [],
+        score: 0,
+        streak: 0,
+        isActive: true,
+        apiGeneratedQuestions: [question],
+        previousQuestionTexts: [question.question],
+        localQuestionsShown: 0,
+        usingAPI: true,
+      })
+
+      // Track quiz start
+      if (sessionId) {
+        try {
+          const response = await fetch("/api/track", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "quiz_start",
+              data: {
+                sessionId,
+                categoryName: "geoguesser",
+                isApiGenerated: true,
+              },
+            }),
+          })
+          if (response.ok) {
+            const data = await response.json()
+            setCurrentQuizAttemptId(data.attemptId)
+            setQuizStartTime(Date.now())
+          }
+        } catch (error) {
+          console.error("Error tracking quiz start:", error)
+        }
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : "Unknown error"
+      addChatMessage(`Error generating question: ${errorMessage}`, "ai")
+    } finally {
+      setPendingLocation(null)
+    }
+  }
+
+  const handleCancelLocation = () => {
+    setShowLocationConfirm(false)
+    setPendingLocation(null)
+  }
+
+  const handleStartQuiz = async (category: string) => {
     if (!isAlive) return
     if (!hasUserInteracted) {
       setHasUserInteracted(true)
     }
     
-    // For random and custom categories, use API
-    // Also use API if brand new API questions toggle is on
-    const useAPI = useBrandNewAPIQuestions || category === "random" || category.startsWith("custom_")
+    // Always start with local questions (max 3), then switch to API
+    // Exception: random category always uses API, custom categories use API
+    const alwaysUseAPI = category === "random" || category.startsWith("custom_")
     
     // Track quiz start
     if (sessionId) {
@@ -449,7 +634,7 @@ export default function QuizChatbotPage() {
             data: {
               sessionId,
               categoryName: category,
-              isApiGenerated: useAPI,
+              isApiGenerated: alwaysUseAPI,
             },
           }),
         })
@@ -463,11 +648,11 @@ export default function QuizChatbotPage() {
       }
     }
     
-    if (useAPI) {
+    if (alwaysUseAPI) {
       try {
         const firstQuestion = await generateQuestionViaAPI(category, [])
         setQuizState({
-          category: category as Category,
+          category: category,
           currentQuestionIndex: 0,
           answers: [],
           score: 0,
@@ -475,6 +660,8 @@ export default function QuizChatbotPage() {
           isActive: true,
           apiGeneratedQuestions: [firstQuestion],
           previousQuestionTexts: [firstQuestion.question],
+          localQuestionsShown: 0,
+          usingAPI: true,
         })
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : "Unknown error"
@@ -483,15 +670,15 @@ export default function QuizChatbotPage() {
       return
     }
     
-    // For regular categories, use local questions
-    const availableQuestions = getAvailableQuestions(category as Category)
+    // For regular categories, start with local questions (max 3)
+    const availableQuestions = getAvailableQuestions(category)
     if (availableQuestions.length === 0) {
-      const categoryName = CATEGORY_NAMES[category as Category]
+      const categoryName = getCategoryName(category)
       addChatMessage(`No more questions available in ${categoryName}!`, "ai")
       // Reset answered questions for this category to allow replay
       setAnsweredQuestions((prev) => {
         const updated = new Set(prev)
-        const allQuestions = loadedQuestions[category as Category] || []
+        const allQuestions = getQuestions(category) || []
         for (let i = 0; i < allQuestions.length; i++) {
           updated.delete(`${category}_${i}`)
         }
@@ -501,12 +688,14 @@ export default function QuizChatbotPage() {
     }
     
     setQuizState({
-      category: category as Category,
+      category: category,
       currentQuestionIndex: 0,
       answers: [],
       score: 0,
       streak: 0,
       isActive: true,
+      localQuestionsShown: 0,
+      usingAPI: false,
     })
   }
 
@@ -515,8 +704,8 @@ export default function QuizChatbotPage() {
       throw new Error("Quiz not active")
     }
 
-    // Check if using API-generated questions (random or custom or brand new toggle)
-    const useAPI = useBrandNewAPIQuestions || quizState.category === "random" || quizState.category.startsWith("custom_")
+    // Check if using API-generated questions
+    const useAPI = quizState.usingAPI || false
     
     let currentQuestion: Question
     let originalIndex: number
@@ -533,7 +722,7 @@ export default function QuizChatbotPage() {
       // Use local questions
       const allQuestions: Question[] = quizState.category.startsWith("custom_")
         ? (customCategories[quizState.category] || [])
-        : (loadedQuestions[quizState.category as Category] || [])
+        : (getQuestions(quizState.category) || [])
       const availableQuestions = allQuestions
         .map((q: Question, idx: number) => ({ question: q, originalIndex: idx }))
         .filter((item, idx: number) => {
@@ -735,6 +924,7 @@ export default function QuizChatbotPage() {
       setQuizState((prev) => ({
         ...prev,
         answers: newAnswers,
+        localQuestionsShown: prev.usingAPI ? prev.localQuestionsShown : (prev.localQuestionsShown || 0) + 1,
       }))
 
       // Update stats immediately
@@ -781,7 +971,7 @@ export default function QuizChatbotPage() {
     if (!quizState.category || !quizState.isActive) return
 
     // Get current question
-    const useAPI = useBrandNewAPIQuestions || quizState.category === "random" || quizState.category.startsWith("custom_")
+    const useAPI = quizState.usingAPI || false
     
     let currentQuestion: Question
     let originalIndex: number
@@ -794,7 +984,7 @@ export default function QuizChatbotPage() {
     } else {
       const allQuestions: Question[] = quizState.category.startsWith("custom_")
         ? (customCategories[quizState.category] || [])
-        : (loadedQuestions[quizState.category as Category] || [])
+        : (getQuestions(quizState.category) || [])
       const availableQuestions = allQuestions
         .map((q: Question, idx: number) => ({ question: q, originalIndex: idx }))
         .filter((item) => {
@@ -852,9 +1042,13 @@ export default function QuizChatbotPage() {
     const newScore = quizState.score
     const newQuestionIndex = quizState.currentQuestionIndex + 1
 
-    // Add delay before showing next question
+    // Add delay before showing next question (increased from 1s to 3s)
     setTimeout(() => {
-      if (useAPI && quizState.category) {
+      const localQuestionsShown = quizState.localQuestionsShown || 0
+      const shouldUseAPI = !quizState.usingAPI && localQuestionsShown >= 3 && quizState.category !== "random" && quizState.category !== null && !quizState.category.startsWith("custom_")
+      const useAPIForNext = quizState.usingAPI || shouldUseAPI
+      
+      if (useAPIForNext && quizState.category) {
         // Generate next question via API
         const previousQuestions = quizState.previousQuestionTexts || []
         generateQuestionViaAPI(quizState.category, previousQuestions).then((nextQuestion) => {
@@ -863,8 +1057,9 @@ export default function QuizChatbotPage() {
             currentQuestionIndex: newQuestionIndex,
             score: newScore,
             streak: newStreak,
-            apiGeneratedQuestions: [...(prev.apiGeneratedQuestions || []), nextQuestion],
-            previousQuestionTexts: [...(prev.previousQuestionTexts || []), nextQuestion.question],
+            apiGeneratedQuestions: shouldUseAPI ? [nextQuestion] : [...(prev.apiGeneratedQuestions || []), nextQuestion],
+            previousQuestionTexts: shouldUseAPI ? [nextQuestion.question] : [...(prev.previousQuestionTexts || []), nextQuestion.question],
+            usingAPI: true,
           }))
         }).catch((error) => {
           console.error("Error generating next question:", error)
@@ -872,7 +1067,7 @@ export default function QuizChatbotPage() {
         })
       } else {
         // Use local questions - filter using updated answered questions
-        const allQuestions = loadedQuestions[quizState.category as Category] || []
+        const allQuestions = quizState.category ? (getQuestions(quizState.category) || []) : []
         const availableQuestions = allQuestions
           .map((q, idx) => ({ question: q, originalIndex: idx }))
           .filter((item) => {
@@ -893,9 +1088,10 @@ export default function QuizChatbotPage() {
           currentQuestionIndex: newQuestionIndex % availableQuestions.length,
           score: newScore,
           streak: newStreak,
+          localQuestionsShown: (prev.localQuestionsShown || 0) + 1,
         }))
       }
-    }, 1000) // 1 second delay
+    }, 3000) // 3 second delay
 
     const correctCount = newAnswers.filter((a) => a.isCorrect).length
     const newAccuracy = (correctCount / newAnswers.length) * 100
@@ -920,11 +1116,33 @@ export default function QuizChatbotPage() {
     const newScore = quizState.score + (lastAnswer.isCorrect ? 100 : 0)
     const newQuestionIndex = quizState.currentQuestionIndex + 1
 
-    // Check if using API-generated questions (random or custom or brand new toggle)
-    const useAPI = useBrandNewAPIQuestions || quizState.category === "random" || quizState.category.startsWith("custom_")
+    // Check if we should switch to API after 3 local questions
+    const localQuestionsShown = quizState.localQuestionsShown || 0
+    const shouldUseAPI = !quizState.usingAPI && localQuestionsShown >= 3 && quizState.category !== "random" && !quizState.category.startsWith("custom_")
+    const useAPI = quizState.usingAPI || shouldUseAPI
 
-    if (useAPI) {
-      // Generate next question via API
+    if (useAPI && shouldUseAPI) {
+      // Switch to API after 3 local questions
+      try {
+        const previousQuestions = quizState.previousQuestionTexts || []
+        const nextQuestion = await generateQuestionViaAPI(quizState.category, previousQuestions)
+        
+        setQuizState((prev) => ({
+          ...prev,
+          currentQuestionIndex: newQuestionIndex,
+          score: newScore,
+          streak: newStreak,
+          apiGeneratedQuestions: [nextQuestion],
+          previousQuestionTexts: [nextQuestion.question],
+          usingAPI: true,
+        }))
+      } catch (error) {
+        console.error("Error generating next question:", error)
+        addChatMessage("Error generating next question. Please try again.", "ai")
+        return
+      }
+    } else if (useAPI && quizState.apiGeneratedQuestions) {
+      // Continue with API-generated questions
       try {
         const previousQuestions = quizState.previousQuestionTexts || []
         const nextQuestion = await generateQuestionViaAPI(quizState.category, previousQuestions)
@@ -944,7 +1162,7 @@ export default function QuizChatbotPage() {
       }
     } else {
       // Use local questions
-      const allQuestions = loadedQuestions[quizState.category as Category] || []
+      const allQuestions = quizState.category ? (getQuestions(quizState.category) || []) : []
       const availableQuestions = allQuestions
         .map((q, idx) => ({ question: q, originalIndex: idx }))
         .filter((item) => {
@@ -966,6 +1184,7 @@ export default function QuizChatbotPage() {
         currentQuestionIndex: newQuestionIndex % availableQuestions.length,
         score: newScore,
         streak: newStreak,
+        localQuestionsShown: (prev.localQuestionsShown || 0) + 1,
       }))
     }
 
@@ -1035,10 +1254,12 @@ export default function QuizChatbotPage() {
         if (!newCategories[category]) {
           newCategories[category] = []
         }
+        // Scale difficulty from 1-15 to 1-5 (3x easier)
+        const scaledDifficulty = Math.max(1, Math.min(5, Math.ceil(difficulty / 3)))
         newCategories[category].push({
           question,
           correctAnswer: answer,
-          difficulty: Math.max(1, Math.min(15, difficulty))
+          difficulty: scaledDifficulty
         })
       }
     })
@@ -1048,6 +1269,66 @@ export default function QuizChatbotPage() {
     localStorage.setItem("customCategories", JSON.stringify(updated))
     setCustomCategoryList("")
     addChatMessage(`Added ${Object.keys(newCategories).length} custom category/categories!`, "ai")
+  }
+
+  const handleToggleCategory = (categoryId: string) => {
+    setActiveCategories(prev => {
+      const newSet = new Set(prev)
+      if (newSet.has(categoryId)) {
+        newSet.delete(categoryId)
+      } else {
+        newSet.add(categoryId)
+      }
+      localStorage.setItem("activeCategories", JSON.stringify(Array.from(newSet)))
+      return newSet
+    })
+  }
+
+  const handleUpdateCategory = (categoryId: string, updates: Partial<CategoryConfig>) => {
+    setManagedCategories(prev => {
+      const updated = prev.map(cat => 
+        cat.id === categoryId ? { ...cat, ...updates } : cat
+      )
+      localStorage.setItem("managedCategories", JSON.stringify(updated))
+      return updated
+    })
+  }
+
+  const handleAddCategory = (category: CategoryConfig) => {
+    setManagedCategories(prev => {
+      if (prev.some(c => c.id === category.id)) {
+        addChatMessage(`Category "${category.id}" already exists!`, "ai")
+        return prev
+      }
+      const updated = [...prev, category]
+      localStorage.setItem("managedCategories", JSON.stringify(updated))
+      setActiveCategories(prevActive => {
+        const newSet = new Set(prevActive)
+        newSet.add(category.id)
+        localStorage.setItem("activeCategories", JSON.stringify(Array.from(newSet)))
+        return newSet
+      })
+      addChatMessage(`Added category "${category.name}"!`, "ai")
+      return updated
+    })
+  }
+
+  const handleDeleteCategory = (categoryId: string) => {
+    if (categoryId.startsWith("custom_")) {
+      setCustomCategories(prev => {
+        const updated = { ...prev }
+        delete updated[categoryId]
+        localStorage.setItem("customCategories", JSON.stringify(updated))
+        addChatMessage(`Deleted custom category "${categoryId}"!`, "ai")
+        return updated
+      })
+      setActiveCategories(prev => {
+        const newSet = new Set(prev)
+        newSet.delete(categoryId)
+        localStorage.setItem("activeCategories", JSON.stringify(Array.from(newSet)))
+        return newSet
+      })
+    }
   }
 
   const getAveragePetLife = () => {
@@ -1433,6 +1714,7 @@ export default function QuizChatbotPage() {
           customQuestions={quizState.category.startsWith("custom_") ? customCategories[quizState.category] : undefined}
           loadedQuestions={loadedQuestions}
           answeredQuestions={answeredQuestions}
+          onToggleChatbot={setChatbotVisibleDuringQuiz}
         />
       )}
 
@@ -1465,162 +1747,258 @@ export default function QuizChatbotPage() {
         existingQuestions={loadedQuestions}
       />
 
+      <CategoryManagementModal
+        isOpen={showCategoryManagementModal}
+        onClose={() => setShowCategoryManagementModal(false)}
+        categories={managedCategories}
+        activeCategories={activeCategories}
+        onToggleCategory={handleToggleCategory}
+        onUpdateCategory={handleUpdateCategory}
+        onAddCategory={handleAddCategory}
+        onDeleteCategory={handleDeleteCategory}
+        loadedQuestions={loadedQuestions}
+        customCategories={customCategories}
+      />
+
+      <LocationConfirmDialog
+        isOpen={showLocationConfirm}
+        locationName={pendingLocation?.locationName}
+        coordinates={pendingLocation ? { lat: pendingLocation.lat, lng: pendingLocation.lng } : { lat: 0, lng: 0 }}
+        onConfirm={handleConfirmLocation}
+        onCancel={handleCancelLocation}
+      />
+
       <div className="mx-auto">
-        <div className="flex justify-between items-center mb-8 max-w-7xl mx-auto gap-4">
-          <div className="flex gap-4">
-            <div className="bg-black/60 backdrop-blur px-6 py-3 rounded-lg border border-zinc-700">
-              <div className="text-sm text-zinc-500 mb-1">LIFETIME</div>
-              <div className="text-xl font-mono text-cyan-400">
-                {lifetime.days}d {lifetime.hours}h {lifetime.minutes}m {lifetime.seconds}s
+        {/* Creative Dashboard Header */}
+        <Card className="bg-gradient-to-r from-zinc-900/95 via-black/90 to-zinc-900/95 backdrop-blur border-zinc-800 mb-6 max-w-[95vw] mx-auto">
+          <div className="p-6">
+            <div className="flex items-center justify-between gap-6">
+              {/* Left: Pet Emoji & Name */}
+              <div className="flex items-center gap-6">
+                <div className="relative">
+                  <div className="text-8xl animate-bounce">{getPetEmoji()}</div>
+                  {!isAlive && (
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <span className="text-4xl animate-pulse">💀</span>
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <h1 className="text-4xl font-bold text-zinc-100 mb-1">AI AL</h1>
+                  <p className="text-sm text-zinc-400 capitalize">{petMood} • Level {stats.level}</p>
+                  <div className="text-xs text-zinc-500 mt-1 font-mono">
+                    {lifetime.days}d {lifetime.hours}h {lifetime.minutes}m {lifetime.seconds}s
+                  </div>
+                </div>
+              </div>
+
+              {/* Center: Stats Bars */}
+              <div className="flex-1 grid grid-cols-2 gap-4 max-w-2xl">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-red-400">HEALTH</span>
+                    <span className="text-xs text-zinc-400">{Math.round(stats.health)}%</span>
+                  </div>
+                  <div className="h-2 bg-zinc-900 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-red-400 transition-all rounded-full"
+                      style={{ width: `${stats.health}%` }}
+                    />
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-yellow-400">MOOD</span>
+                    <span className="text-xs text-zinc-400">{Math.round(stats.mood)}%</span>
+                  </div>
+                  <div className="h-2 bg-zinc-900 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-yellow-400 transition-all rounded-full"
+                      style={{ width: `${stats.mood}%` }}
+                    />
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-orange-400">HUNGER</span>
+                    <span className="text-xs text-zinc-400">{Math.round(stats.hunger)}%</span>
+                  </div>
+                  <div className="h-2 bg-zinc-900 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-orange-400 transition-all rounded-full"
+                      style={{ width: `${stats.hunger}%` }}
+                    />
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-blue-400">WATER</span>
+                    <span className="text-xs text-zinc-400">{Math.round(stats.water)}%</span>
+                  </div>
+                  <div className="h-2 bg-zinc-900 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-blue-400 transition-all rounded-full"
+                      style={{ width: `${stats.water}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Right: Quick Stats & Controls */}
+              <div className="flex flex-col items-end gap-4">
+                <div className="flex gap-4">
+                  <div className="text-center bg-zinc-900/50 px-4 py-2 rounded-lg border border-zinc-700">
+                    <div className="text-xs text-zinc-500 mb-1">STREAK</div>
+                    <div className="text-2xl font-bold text-yellow-400">{stats.streak}</div>
+                  </div>
+                  <div className="text-center bg-zinc-900/50 px-4 py-2 rounded-lg border border-zinc-700">
+                    <div className="text-xs text-zinc-500 mb-1">SCORE</div>
+                    <div className="text-2xl font-bold text-purple-400">{stats.quizScore}</div>
+                  </div>
+                  <div className="text-center bg-zinc-900/50 px-4 py-2 rounded-lg border border-zinc-700">
+                    <div className="text-xs text-zinc-500 mb-1">ACC</div>
+                    <div className="text-2xl font-bold text-green-400">{stats.accuracy.toFixed(0)}%</div>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => {
+                      if (!isAlive) return
+                      setIsAlive(false)
+                      setDeathTime(Date.now())
+                      setPetMood("dead")
+                      setStats((prev) => ({
+                        ...prev,
+                        health: 0,
+                        water: 0,
+                      }))
+                      setShowNameInput(true)
+                      setAnsweredQuestions(new Set())
+                    }}
+                    className="bg-red-900/30 backdrop-blur border border-red-700 hover:bg-red-900/50"
+                    title="Kill AI"
+                    disabled={!isAlive || controlsLocked}
+                  >
+                    <Skull className="h-5 w-5 text-red-400" />
+                  </Button>
+                  <ThemeToggle />
+                  <AudioPlayer 
+                    muted={soundMuted} 
+                    onToggleMute={() => {
+                      handleFirstInteraction()
+                      setSoundMuted(!soundMuted)
+                    }}
+                    userInteracted={hasUserInteracted}
+                  />
+                </div>
               </div>
             </div>
-            <div className="bg-black/60 backdrop-blur px-6 py-3 rounded-lg border border-zinc-700">
-              <div className="text-sm text-zinc-500 mb-1">STREAK</div>
-              <div className="text-xl font-bold text-yellow-400">{stats.streak}</div>
-            </div>
-            <div className="bg-black/60 backdrop-blur px-6 py-3 rounded-lg border border-zinc-700">
-              <div className="text-sm text-zinc-500 mb-1">LEVEL</div>
-              <div className="text-xl font-bold text-cyan-400">{stats.level}</div>
-            </div>
+
+            {/* Stat Change Notification */}
+            {showStatChange && statChanges && (
+              <div className="mt-4 flex justify-center">
+                <div
+                  className={`bg-black/80 backdrop-blur px-6 py-2 rounded-lg border flex items-center ${
+                    statChanges.isPositive ? "border-green-500" : "border-red-500"
+                  } transition-all duration-300 animate-pulse`}
+                >
+                  <div className={`text-sm font-semibold ${statChanges.isPositive ? "text-green-400" : "text-red-400"}`}>
+                    {statChanges.isPositive ? "+" : "-"}{statChanges.change}% {statChanges.stat}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
-          {showStatChange && statChanges && (
-            <div
-              className={`bg-black/80 backdrop-blur px-6 py-3 rounded-lg border flex-1 mx-4 flex items-center ${
-                statChanges.isPositive ? "border-green-500" : "border-red-500"
-              } transition-all duration-300`}
-            >
-              <div className={`text-sm font-semibold ${statChanges.isPositive ? "text-green-400" : "text-red-400"}`}>
-                {statChanges.isPositive ? "+" : "-"}{statChanges.change}% {statChanges.stat}
+        </Card>
+
+        <div className="grid grid-cols-12 gap-6 max-w-[95vw] mx-auto">
+          {/* Map Section - Takes up more space */}
+          <div className="col-span-8">
+            <Card className="bg-black/80 backdrop-blur border-zinc-800 p-4 h-[calc(100vh-200px)] flex flex-col">
+              <h3 className="text-lg font-bold text-zinc-100 mb-3">🌍 Select an Area on the Map</h3>
+              <div className="flex-1 min-h-0">
+                <Map3D 
+                  onPolygonSelect={handlePolygonSelect}
+                  isDisabled={!isAlive || controlsLocked || quizState.isActive}
+                />
               </div>
-            </div>
-          )}
-          <div className="flex flex-col gap-2">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => {
-                if (!isAlive) return
-                setIsAlive(false)
-                setDeathTime(Date.now())
-                setPetMood("dead")
-                setStats((prev) => ({
-                  ...prev,
-                  health: 0,
-                  water: 0,
-                }))
-                setShowNameInput(true)
-                setAnsweredQuestions(new Set())
-              }}
-              className="bg-black/60 backdrop-blur border border-red-700 hover:bg-red-900/30"
-              title="Kill AI"
-              disabled={!isAlive || controlsLocked}
-            >
-              <Skull className="h-5 w-5 text-red-400" />
-            </Button>
-            <ThemeToggle />
-            <AudioPlayer 
-              muted={soundMuted} 
-              onToggleMute={() => {
-                handleFirstInteraction()
-                setSoundMuted(!soundMuted)
-              }}
-              userInteracted={hasUserInteracted}
-            />
+              <p className="text-xs text-zinc-500 mt-2 text-center">
+                Click to start drawing a polygon. Click to add points. Double-click to finish and analyze the area.
+              </p>
+            </Card>
           </div>
-        </div>
 
-        <div className="grid lg:grid-cols-2 gap-6 max-w-7xl mx-auto">
-          <Card className="bg-black/80 backdrop-blur border-zinc-800 p-8">
-            <div className="text-center mb-8">
-              <div className="text-9xl mb-4 animate-bounce">{getPetEmoji()}</div>
-              <h1 className="text-4xl font-bold text-zinc-100 mb-2">AI AL</h1>
-              <p className="text-base text-zinc-500">your digital quiz companion</p>
-            </div>
+          {/* Chat Section - Smaller on the right */}
+          <div className="col-span-4 space-y-6">
+            <Card className={`bg-black/80 backdrop-blur border-zinc-800 p-6 flex flex-col transition-all duration-300 h-[calc(100vh-200px)] ${quizState.isActive && !chatbotVisibleDuringQuiz ? 'opacity-0 pointer-events-none h-0 overflow-hidden p-0 mb-0' : 'opacity-100'}`}>
+              <h2 className="text-xl font-bold text-zinc-100 mb-4">Chat</h2>
 
-            <div className="space-y-4 mb-8">
-              <div>
-                <div className="flex justify-between mb-2">
-                  <span className="text-sm font-medium text-red-400">HEALTH</span>
-                  <span className="text-sm text-zinc-400">{Math.round(stats.health)}%</span>
-                </div>
-                <div className="h-4 bg-zinc-900 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-red-400 transition-all rounded-full"
-                    style={{ width: `${stats.health}%` }}
-                  />
-                </div>
+              <div className="flex-1 overflow-y-auto mb-4 space-y-3">
+                {chatHistory.length === 0 ? (
+                  <div className="text-center text-zinc-600 mt-8">
+                    <p className="text-sm mb-2">no messages yet...</p>
+                    <p className="text-xs">select an area on the map</p>
+                  </div>
+                ) : (
+                  chatHistory.map((msg) => (
+                    <div key={msg.id} className={`flex ${msg.sender === "user" ? "justify-end" : "justify-start"}`}>
+                      <div
+                        className={`max-w-[85%] px-3 py-2 rounded-lg ${
+                          msg.sender === "user"
+                            ? "bg-purple-600 text-white rounded-br-none"
+                            : "bg-zinc-800 text-zinc-100 rounded-bl-none"
+                        }`}
+                      >
+                        <div className="text-xs opacity-60 mb-1">{msg.sender === "user" ? "YOU" : "AI"}</div>
+                        <div className="text-sm font-mono whitespace-pre-wrap">{msg.text}</div>
+                        <div className="text-xs opacity-50 mt-1">{msg.timestamp.toLocaleTimeString()}</div>
+                      </div>
+                    </div>
+                  ))
+                )}
+                <div ref={chatEndRef} />
               </div>
 
-              <div>
-                <div className="flex justify-between mb-2">
-                  <span className="text-sm font-medium text-yellow-400">MOOD</span>
-                  <span className="text-sm text-zinc-400">{Math.round(stats.mood)}%</span>
-                </div>
-                <div className="h-4 bg-zinc-900 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-yellow-400 transition-all rounded-full"
-                    style={{ width: `${stats.mood}%` }}
-                  />
-                </div>
+              <div className="flex gap-2">
+                <Input
+                  value={inputMessage}
+                  onChange={(e) => setInputMessage(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault()
+                      handleSendMessage()
+                    }
+                  }}
+                  placeholder="say something..."
+                  className="bg-zinc-900 border-zinc-700 text-zinc-100 text-sm"
+                  disabled={controlsLocked}
+                />
+                <Button 
+                  onClick={handleSendMessage} 
+                  className="bg-purple-600 hover:bg-purple-700"
+                  disabled={controlsLocked}
+                  size="icon"
+                >
+                  <Send className="h-4 w-4" />
+                </Button>
               </div>
+            </Card>
 
-              <div>
-                <div className="flex justify-between mb-2">
-                  <span className="text-sm font-medium text-orange-400">HUNGER</span>
-                  <span className="text-sm text-zinc-400">{Math.round(stats.hunger)}%</span>
-                </div>
-                <div className="h-4 bg-zinc-900 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-orange-400 transition-all rounded-full"
-                    style={{ width: `${stats.hunger}%` }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex justify-between mb-2">
-                  <span className="text-sm font-medium text-blue-400">WATER</span>
-                  <span className="text-sm text-zinc-400">{Math.round(stats.water)}%</span>
-                </div>
-                <div className="h-4 bg-zinc-900 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-blue-400 transition-all rounded-full"
-                    style={{ width: `${stats.water}%` }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex justify-between mb-2">
-                  <span className="text-sm font-medium text-purple-400">QUIZ SCORE</span>
-                  <span className="text-sm text-zinc-400">{stats.quizScore}</span>
-                </div>
-                <div className="h-4 bg-zinc-900 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-purple-400 transition-all rounded-full"
-                    style={{ width: `${Math.min(100, stats.quizScore / 10)}%` }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex justify-between mb-2">
-                  <span className="text-sm font-medium text-green-400">ACCURACY</span>
-                  <span className="text-sm text-zinc-400">{stats.accuracy.toFixed(1)}%</span>
-                </div>
-                <div className="h-4 bg-zinc-900 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-green-400 transition-all rounded-full"
-                    style={{ width: `${stats.accuracy}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              <div className="flex justify-between items-center mb-3">
-                <h3 className="text-sm font-bold text-zinc-500 tracking-wider">QUIZ CATEGORIES</h3>
-                <div className="flex items-center gap-4">
+            {/* Quiz Controls */}
+            <Card className="bg-black/80 backdrop-blur border-zinc-800 p-6">
+              <h3 className="text-xl font-bold text-zinc-100 mb-4">Quiz Controls</h3>
+              <div className="space-y-4">
+                <Button
+                  onClick={() => handleStartQuiz("random")}
+                  className="w-full bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 h-12 text-lg font-bold italic text-white"
+                  disabled={quizState.isActive || controlsLocked}
+                >
+                  🎲 Random Quiz
+                </Button>
+                
+                <div className="space-y-2">
                   <label className="text-xs text-zinc-400 flex items-center gap-2">
                     <input
                       type="checkbox"
@@ -1628,7 +2006,7 @@ export default function QuizChatbotPage() {
                       onChange={(e) => setShowExplanations(e.target.checked)}
                       className="w-4 h-4"
                     />
-                    Explanations
+                    Show Explanations
                   </label>
                   <label className="text-xs text-zinc-400 flex items-center gap-2">
                     <input
@@ -1637,166 +2015,39 @@ export default function QuizChatbotPage() {
                       onChange={(e) => setUseBrandNewAPIQuestions(e.target.checked)}
                       className="w-4 h-4"
                     />
-                    Brand new API questions
+                    Brand New API Questions
                   </label>
                 </div>
               </div>
-              <div className="mb-3">
+            </Card>
+
+            {/* Category Management */}
+            <Card className="bg-black/80 backdrop-blur border-zinc-800 p-6">
+              <h3 className="text-xl font-bold text-zinc-100 mb-4">Category Management</h3>
+              <div className="space-y-4">
                 <Button
-                  onClick={() => handleStartQuiz("random")}
-                  className="w-full bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 h-12 text-lg font-bold italic text-white mb-2"
-                  disabled={quizState.isActive || controlsLocked}
+                  onClick={() => setShowCategoryManagementModal(true)}
+                  className="w-full bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-700 hover:to-blue-700 h-12 text-base font-semibold"
+                  disabled={controlsLocked}
                 >
-                  🎲 Random Quiz
+                  📁 Manage Categories
+                </Button>
+                <div className="text-xs text-zinc-500 text-center">
+                  {activeCategories.size} active • {managedCategories.length + Object.keys(customCategories).length} total
+                </div>
+                <Button
+                  onClick={() => setShowCustomQuestionModal(true)}
+                  className="w-full bg-green-600 hover:bg-green-700"
+                  disabled={controlsLocked}
+                >
+                  ➕ Add Questions via Modal
                 </Button>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                {(Object.keys(CATEGORY_NAMES) as Category[]).map((category) => {
-                  const getCategoryColor = (cat: Category): string => {
-                    switch (cat) {
-                      case "water":
-                        return "bg-blue-600 hover:bg-blue-700"
-                      case "alcohol":
-                        return "bg-amber-600 hover:bg-amber-700"
-                      case "meat":
-                        return "bg-red-600 hover:bg-red-700"
-                      case "vegans":
-                        return "bg-green-600 hover:bg-green-700"
-                      case "math":
-                        return "bg-purple-600 hover:bg-purple-700"
-                      case "cars":
-                        return "bg-gray-600 hover:bg-gray-700"
-                      case "tech":
-                        return "bg-cyan-600 hover:bg-cyan-700"
-                      case "history":
-                        return "bg-amber-800 hover:bg-amber-900"
-                      case "geoguesser":
-                        return "bg-teal-600 hover:bg-teal-700"
-                      case "big-tobacco":
-                        return "bg-yellow-800 hover:bg-yellow-900"
-                      case "jamaica":
-                        return "bg-yellow-500 hover:bg-yellow-600"
-                      case "remember-game":
-                        return "bg-pink-600 hover:bg-pink-700"
-                      default:
-                        return "bg-purple-600 hover:bg-purple-700"
-                    }
-                  }
-                  
-                  return (
-                    <Button
-                      key={category}
-                      onClick={() => {
-                        handleFirstInteraction()
-                        category === "remember-game"
-                          ? setShowRememberGame(true)
-                          : handleStartQuiz(category)
-                      }}
-                      className={`${getCategoryColor(category)} h-14 text-xl font-bold italic px-4 py-3 text-white`}
-                      disabled={quizState.isActive || controlsLocked}
-                    >
-                      {CATEGORY_NAMES[category]}
-                      {quizState.category === category && quizState.isActive && (
-                        <span className="ml-2 text-sm">({quizState.currentQuestionIndex + 1}/∞)</span>
-                      )}
-                    </Button>
-                  )
-                })}
-              </div>
-            </div>
-          </Card>
-
-          <Card className="bg-black/80 backdrop-blur border-zinc-800 p-6 flex flex-col">
-            <h2 className="text-2xl font-bold text-zinc-100 mb-4">Chat History</h2>
-
-            <div className="flex-1 overflow-y-auto mb-4 space-y-3 min-h-[500px] max-h-[600px]">
-              {chatHistory.length === 0 ? (
-                <div className="text-center text-zinc-600 mt-8">
-                  <p className="text-base mb-2">no messages yet...</p>
-                  <p className="text-xs">select a category or send a message</p>
-                </div>
-              ) : (
-                chatHistory.map((msg) => (
-                  <div key={msg.id} className={`flex ${msg.sender === "user" ? "justify-end" : "justify-start"}`}>
-                    <div
-                      className={`max-w-[80%] px-4 py-2 rounded-lg ${
-                        msg.sender === "user"
-                          ? "bg-purple-600 text-white rounded-br-none"
-                          : "bg-zinc-800 text-zinc-100 rounded-bl-none"
-                      }`}
-                    >
-                      <div className="text-xs opacity-60 mb-1">{msg.sender === "user" ? "YOU" : "AI AL"}</div>
-                      <div className="text-base font-mono">{msg.text}</div>
-                      <div className="text-xs opacity-50 mt-1">{msg.timestamp.toLocaleTimeString()}</div>
-                    </div>
-                  </div>
-                ))
-              )}
-              <div ref={chatEndRef} />
-            </div>
-
-            <div className="flex gap-2 mb-2">
-              <Input
-                value={inputMessage}
-                onChange={(e) => setInputMessage(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault()
-                    handleSendMessage()
-                  }
-                }}
-                placeholder="say something..."
-                className="bg-zinc-900 border-zinc-700 text-zinc-100 text-base"
-                disabled={controlsLocked}
-              />
-              <Button 
-                onClick={handleSendMessage} 
-                className="bg-purple-600 hover:bg-purple-700"
-                disabled={controlsLocked}
-              >
-                <Send className="h-4 w-4" />
-              </Button>
-            </div>
-            <div className="mb-3 p-3 bg-zinc-900/50 rounded-lg border border-zinc-700">
-              <div className="text-xs text-zinc-400 mb-2 font-semibold">AI RULES:</div>
-              <ul className="text-xs text-zinc-500 space-y-1 mb-3 list-disc list-inside">
-                <li>Keep responses concise and conversational</li>
-                <li>Provide helpful but slightly sarcastic answers</li>
-                <li>Focus on educational content when appropriate</li>
-              </ul>
-              <div className="text-xs text-zinc-400 mb-2 font-semibold">EXAMPLE INPUTS:</div>
-              <div className="text-xs text-zinc-500 space-y-1">
-                <div>"What is the capital of France?"</div>
-                <div>"Explain quantum computing in simple terms"</div>
-                <div>"Tell me a fun fact about space"</div>
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <Input
-                value={customQuestion}
-                onChange={(e) => setCustomQuestion(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault()
-                    handleCustomQuestion()
-                  }
-                }}
-                placeholder="Test me on a topic..."
-                className="bg-zinc-900 border-zinc-700 text-zinc-100 text-base"
-                disabled={controlsLocked}
-              />
-              <Button 
-                onClick={handleCustomQuestion} 
-                className="bg-cyan-600 hover:bg-cyan-700"
-                disabled={controlsLocked || !customQuestion.trim()}
-              >
-                <Send className="h-4 w-4" />
-              </Button>
-            </div>
-          </Card>
+            </Card>
+          </div>
         </div>
         
-        <div className="max-w-7xl mx-auto mt-6">
+        <div className="max-w-[95vw] mx-auto mt-6">
           <Card className="bg-black/80 backdrop-blur border-zinc-800 p-6">
             <h3 className="text-xl font-bold text-zinc-100 mb-4">User Stats & Trends</h3>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -1820,7 +2071,7 @@ export default function QuizChatbotPage() {
           </Card>
         </div>
 
-        <div className="max-w-7xl mx-auto mt-6">
+        <div className="max-w-[95vw] mx-auto mt-6">
           <Card className="bg-black/80 backdrop-blur border-zinc-800 p-6">
             <div className="flex justify-between items-center mb-4">
               <h3 className="text-xl font-bold text-zinc-100">Question Management</h3>

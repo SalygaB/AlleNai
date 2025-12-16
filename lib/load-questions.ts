@@ -1,4 +1,4 @@
-import { Category, Question, CATEGORY_NAMES } from "./questions"
+import { Question, QuestionsByCategory, CATEGORIES } from "./questions"
 
 function parseCSVLine(line: string): string[] {
   const result: string[] = []
@@ -23,7 +23,7 @@ function parseCSVLine(line: string): string[] {
 }
 
 // Load questions from database via API
-export async function loadQuestionsFromCSV(): Promise<Record<Category, Question[]>> {
+export async function loadQuestionsFromCSV(): Promise<QuestionsByCategory> {
   try {
     // Try to load from database first
     const response = await fetch("/api/questions")
@@ -43,7 +43,7 @@ export async function loadQuestionsFromCSV(): Promise<Record<Category, Question[
     const csvText = await csvResponse.text()
     const lines = csvText.split("\n").filter(line => line.trim())
     
-    const questionsByCategory: Record<string, Question[]> = {}
+    const questionsByCategory: QuestionsByCategory = {}
     
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]
@@ -67,10 +67,13 @@ export async function loadQuestionsFromCSV(): Promise<Record<Category, Question[
         questionsByCategory[category] = []
       }
       
+      // Scale difficulty from 1-15 to 1-5 (3x easier)
+      const scaledDifficulty = Math.max(1, Math.min(5, Math.ceil(difficulty / 3)))
+      
       questionsByCategory[category].push({
         question,
         correctAnswer,
-        difficulty: Math.max(1, Math.min(15, difficulty)),
+        difficulty: scaledDifficulty,
         hint: hint && hint.length > 0 ? hint : undefined,
         order,
       })
@@ -81,17 +84,24 @@ export async function loadQuestionsFromCSV(): Promise<Record<Category, Question[
       questionsByCategory[category].sort((a, b) => (a.order || 0) - (b.order || 0))
     }
     
-    // Ensure all categories exist (fill missing ones with empty arrays)
-    const result: Record<Category, Question[]> = {} as Record<Category, Question[]>
-    for (const category of Object.keys(CATEGORY_NAMES) as Category[]) {
-      result[category] = questionsByCategory[category] || []
+    // Ensure all registered categories exist (fill missing ones with empty arrays)
+    const result: QuestionsByCategory = {}
+    for (const category of CATEGORIES) {
+      result[category.id] = questionsByCategory[category.id] || []
+    }
+    
+    // Also include any categories from CSV that aren't in the registry (dynamic expansion)
+    for (const category in questionsByCategory) {
+      if (!result[category]) {
+        result[category] = questionsByCategory[category]
+      }
     }
     
     return result
   } catch (error) {
     console.error("Error loading questions:", error)
     // Return empty object on error - fallback to hardcoded questions
-    return {} as Record<Category, Question[]>
+    return {} as QuestionsByCategory
   }
 }
 

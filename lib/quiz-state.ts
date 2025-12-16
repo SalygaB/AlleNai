@@ -1,7 +1,7 @@
-import { Category, Question } from "./questions"
+import { Question } from "./questions"
 
 export interface QuizState {
-  category: Category | string | null
+  category: string | null
   currentQuestionIndex: number
   answers: Array<{ questionIndex: number; userAnswer: string; isCorrect: boolean | null }>
   score: number
@@ -9,6 +9,8 @@ export interface QuizState {
   isActive: boolean
   apiGeneratedQuestions?: Question[] // For random and custom modes
   previousQuestionTexts?: string[] // Track previous questions for API generation
+  localQuestionsShown?: number // Track how many local questions have been shown (max 3)
+  usingAPI?: boolean // Track if currently using API-generated questions
 }
 
 export function createInitialQuizState(): QuizState {

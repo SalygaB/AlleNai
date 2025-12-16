@@ -114,3 +114,16 @@ export interface ApiUsage {
   response_time_ms?: number;
   created_at: Date;
 }
+
+export interface LocationClick {
+  id: number;
+  session_id: string;
+  latitude: number;
+  longitude: number;
+  location_name?: string;
+  country?: string;
+  administrative_area?: string;
+  locality?: string;
+  geocoding_data?: any;
+  clicked_at: Date;
+}

@@ -5,12 +5,12 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
-import { X, Send, CheckCircle2, XCircle, SkipForward, Lightbulb } from "lucide-react"
-import { Category, Question, QUESTIONS } from "@/lib/questions"
+import { X, Send, CheckCircle2, XCircle, SkipForward, Lightbulb, MessageSquare, MessageSquareOff } from "lucide-react"
+import { Question, QUESTIONS, QuestionsByCategory, getQuestions } from "@/lib/questions"
 import { QuizState, getProgress, isQuizComplete } from "@/lib/quiz-state"
 
 interface QuizInterfaceProps {
-  category: Category | string
+  category: string
   quizState: QuizState
   onAnswerSubmit: (answer: string) => Promise<{ isCorrect: boolean; correctAnswer: string; explanation?: string }>
   onNext: () => void
@@ -19,11 +19,12 @@ interface QuizInterfaceProps {
   controlsLocked?: boolean
   showExplanations?: boolean
   customQuestions?: Question[]
-  loadedQuestions?: Record<Category, Question[]>
+  loadedQuestions?: QuestionsByCategory
   answeredQuestions?: Set<string>
+  onToggleChatbot?: (visible: boolean) => void
 }
 
-export function QuizInterface({ category, quizState, onAnswerSubmit, onNext, onClose, onSkip, controlsLocked = false, showExplanations = false, customQuestions, loadedQuestions, answeredQuestions = new Set() }: QuizInterfaceProps) {
+export function QuizInterface({ category, quizState, onAnswerSubmit, onNext, onClose, onSkip, controlsLocked = false, showExplanations = false, customQuestions, loadedQuestions, answeredQuestions = new Set(), onToggleChatbot }: QuizInterfaceProps) {
   const [currentAnswer, setCurrentAnswer] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [lastResult, setLastResult] = useState<{ isCorrect: boolean; userAnswer: string; correctAnswer: string; explanation?: string } | null>(null)
@@ -31,17 +32,18 @@ export function QuizInterface({ category, quizState, onAnswerSubmit, onNext, onC
   const [requestingExplanation, setRequestingExplanation] = useState(false)
   const [showHint, setShowHint] = useState(false)
   const [submitLocked, setSubmitLocked] = useState(true)
+  const [chatbotVisible, setChatbotVisible] = useState(true)
   const lockTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 
   // Support API-generated questions and custom categories
-  const useAPI = category === "random" || category.startsWith("custom_")
+  const useAPI = quizState.usingAPI || category === "random" || category.startsWith("custom_")
   
   // Get all questions
   const allQuestions = useAPI && quizState.apiGeneratedQuestions
     ? quizState.apiGeneratedQuestions
     : category.startsWith("custom_") && customQuestions
     ? customQuestions
-    : (loadedQuestions?.[category as Category] || QUESTIONS[category as Category] || [])
+    : (loadedQuestions?.[category] || getQuestions(category) || [])
   
   // Filter out answered questions for non-API modes and map with original indices
   // Use question text as key for better tracking after shuffling
@@ -180,7 +182,7 @@ export function QuizInterface({ category, quizState, onAnswerSubmit, onNext, onC
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <div className="text-3xl font-bold text-green-400">{correctCount}/15</div>
+                  <div className="text-3xl font-bold text-green-400">{correctCount}/{questions.length}</div>
                   <div className="text-sm text-zinc-500">Correct</div>
                 </div>
                 <div>
@@ -208,11 +210,28 @@ export function QuizInterface({ category, quizState, onAnswerSubmit, onNext, onC
         <div className="flex justify-between items-center mb-4">
           <div>
             <h2 className="text-2xl font-bold text-zinc-100">Question {quizState.currentQuestionIndex + 1} of ∞</h2>
-            <div className="text-sm text-zinc-500 mt-1">Difficulty: {currentQuestion.difficulty}/15</div>
+            <div className="text-sm text-zinc-500 mt-1">Difficulty: {currentQuestion.difficulty}/5</div>
           </div>
-          <Button variant="ghost" size="icon" onClick={onClose} className="text-zinc-400 hover:text-zinc-100">
-            <X className="h-5 w-5" />
-          </Button>
+          <div className="flex gap-2">
+            {onToggleChatbot && (
+              <Button 
+                variant="ghost" 
+                size="icon" 
+                onClick={() => {
+                  const newVisibility = !chatbotVisible
+                  setChatbotVisible(newVisibility)
+                  onToggleChatbot(newVisibility)
+                }} 
+                className="text-zinc-400 hover:text-zinc-100"
+                title={chatbotVisible ? "Hide Chatbot" : "Show Chatbot"}
+              >
+                {chatbotVisible ? <MessageSquareOff className="h-5 w-5" /> : <MessageSquare className="h-5 w-5" />}
+              </Button>
+            )}
+            <Button variant="ghost" size="icon" onClick={onClose} className="text-zinc-400 hover:text-zinc-100">
+              <X className="h-5 w-5" />
+            </Button>
+          </div>
         </div>
 
         <div className="mb-4">
@@ -247,6 +266,12 @@ export function QuizInterface({ category, quizState, onAnswerSubmit, onNext, onC
             return (
               <div className={`${colors[colorIndex]} border-2 ${shapes[shapeIndex]} p-8 mb-4`}>
                 <div className="text-2xl text-zinc-100 font-semibold mb-3">{currentQuestion.question}</div>
+                {currentQuestion.requiresGraph && (
+                  <div className="mb-3 p-3 bg-zinc-800/50 rounded-lg border border-zinc-600">
+                    <div className="text-xs text-zinc-400 mb-1">Visual Aid:</div>
+                    <div className="text-sm text-zinc-200 italic">This question may benefit from a graph, chart, or diagram</div>
+                  </div>
+                )}
                 {currentQuestion.hint && (
                   <div className="mt-4">
                     {!showHint ? (

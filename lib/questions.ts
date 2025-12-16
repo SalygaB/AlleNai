@@ -1,244 +1,50 @@
 export interface Question {
   question: string
   correctAnswer: string
-  difficulty: number // 1-15, where 1 is easiest
+  difficulty: number // 1-5, where 1 is easiest (scaled down from 1-15)
   hint?: string
   order?: number // Order within category
+  requiresGraph?: boolean // For math and other questions that benefit from graphs
 }
 
-export type Category =
-  | "water"
-  | "alcohol"
-  | "meat"
-  | "vegans"
-  | "math"
-  | "cars"
-  | "tech"
-  | "history"
-  | "geoguesser"
-  | "big-tobacco"
-  | "jamaica"
-  | "remember-game"
-
-export const QUESTIONS: Record<Category, Question[]> = {
-  water: [
-    { question: "What is the chemical formula for water?", correctAnswer: "H2O", difficulty: 1 },
-    { question: "At what temperature does water freeze in Celsius?", correctAnswer: "0", difficulty: 2 },
-    { question: "What percentage of the human body is water?", correctAnswer: "60-70%", difficulty: 3 },
-    { question: "What is the density of water in g/cm³ at 4°C?", correctAnswer: "1.0", difficulty: 4 },
-    { question: "What is the pH of pure water at 25°C?", correctAnswer: "7", difficulty: 5 },
-    { question: "What is the name of the process where water changes from liquid to gas?", correctAnswer: "Evaporation", difficulty: 6 },
-    { question: "What is the maximum density of water?", correctAnswer: "4°C", difficulty: 7 },
-    { question: "What percentage of Earth's surface is covered by water?", correctAnswer: "71%", difficulty: 8 },
-    { question: "What is the specific heat capacity of water in J/(g·°C)?", correctAnswer: "4.184", difficulty: 9 },
-    { question: "What is the triple point of water?", correctAnswer: "0.01°C at 611.657 Pa", difficulty: 10 },
-    { question: "What is the name of the phenomenon where water expands when it freezes?", correctAnswer: "Anomalous expansion", difficulty: 11 },
-    { question: "What is the latent heat of vaporization of water at 100°C in kJ/mol?", correctAnswer: "40.7", difficulty: 12 },
-    { question: "What is the critical point of water?", correctAnswer: "374°C and 22.1 MPa", difficulty: 13 },
-    { question: "What is the dielectric constant of water at 20°C?", correctAnswer: "80.1", difficulty: 14 },
-    { question: "What is the name of the structure where water molecules form a tetrahedral arrangement?", correctAnswer: "Hydrogen bonding network", difficulty: 15 },
-  ],
-  alcohol: [
-    { question: "What is the main psychoactive ingredient in alcoholic beverages?", correctAnswer: "Ethanol", difficulty: 1 },
-    { question: "What is the legal blood alcohol limit for driving in most US states?", correctAnswer: "0.08%", difficulty: 2 },
-    { question: "What is the process of making alcohol from sugar called?", correctAnswer: "Fermentation", difficulty: 3 },
-    { question: "What is the chemical formula for ethanol?", correctAnswer: "C2H5OH", difficulty: 4 },
-    { question: "What is the standard drink size for beer in the US?", correctAnswer: "12 oz", difficulty: 5 },
-    { question: "What is the name of the enzyme that breaks down alcohol in the liver?", correctAnswer: "Alcohol dehydrogenase", difficulty: 6 },
-    { question: "What is the proof of a beverage that is 40% alcohol by volume?", correctAnswer: "80 proof", difficulty: 7 },
-    { question: "What is the process of separating alcohol from water called?", correctAnswer: "Distillation", difficulty: 8 },
-    { question: "What is the lethal dose of pure ethanol for an average adult?", correctAnswer: "5-8 g/kg", difficulty: 9 },
-    { question: "What is the name of the condition caused by excessive alcohol consumption?", correctAnswer: "Alcoholism", difficulty: 10 },
-    { question: "What is the molecular weight of ethanol?", correctAnswer: "46.07 g/mol", difficulty: 11 },
-    { question: "What is the boiling point of ethanol at standard pressure?", correctAnswer: "78.37°C", difficulty: 12 },
-    { question: "What is the name of the toxic metabolite produced when alcohol is broken down?", correctAnswer: "Acetaldehyde", difficulty: 13 },
-    { question: "What is the legal drinking age in most European countries?", correctAnswer: "18", difficulty: 14 },
-    { question: "What is the name of the process where methanol is converted to formaldehyde in the body?", correctAnswer: "Oxidation", difficulty: 15 },
-  ],
-  meat: [
-    { question: "What is the most consumed meat worldwide?", correctAnswer: "Pork", difficulty: 1 },
-    { question: "What is the process of cooking meat at low temperature for a long time called?", correctAnswer: "Braising", difficulty: 2 },
-    { question: "What is the red pigment in meat called?", correctAnswer: "Myoglobin", difficulty: 3 },
-    { question: "What is the recommended internal temperature for cooking ground beef?", correctAnswer: "160°F", difficulty: 4 },
-    { question: "What is the name of the muscle protein in meat?", correctAnswer: "Actin and myosin", difficulty: 5 },
-    { question: "What is the process of aging meat to improve flavor called?", correctAnswer: "Dry aging", difficulty: 6 },
-    { question: "What is the Maillard reaction?", correctAnswer: "Browning reaction between amino acids and sugars", difficulty: 7 },
-    { question: "What is the name of the cut of beef from the lower chest?", correctAnswer: "Brisket", difficulty: 8 },
-    { question: "What is the recommended internal temperature for medium-rare steak?", correctAnswer: "135°F", difficulty: 9 },
-    { question: "What is the process of injecting saltwater into meat called?", correctAnswer: "Brine injection", difficulty: 10 },
-    { question: "What is the name of the connective tissue that needs to be broken down in tough cuts?", correctAnswer: "Collagen", difficulty: 11 },
-    { question: "What is the optimal pH range for meat tenderness?", correctAnswer: "5.5-6.0", difficulty: 12 },
-    { question: "What is the name of the fat marbling grade system used for beef?", correctAnswer: "USDA grading", difficulty: 13 },
-    { question: "What is the process of cooking meat in its own fat called?", correctAnswer: "Confit", difficulty: 14 },
-    { question: "What is the name of the enzyme that breaks down proteins in meat during aging?", correctAnswer: "Calpain", difficulty: 15 },
-  ],
-  vegans: [
-    { question: "What is a vegan?", correctAnswer: "Someone who doesn't consume any animal products", difficulty: 1 },
-    { question: "What is the main source of protein for many vegans?", correctAnswer: "Legumes", difficulty: 2 },
-    { question: "What vitamin is commonly deficient in vegan diets?", correctAnswer: "B12", difficulty: 3 },
-    { question: "What is the name of the plant-based meat substitute made from soy?", correctAnswer: "Tofu", difficulty: 4 },
-    { question: "What is the process of making plant-based milk called?", correctAnswer: "Extraction", difficulty: 5 },
-    { question: "What is the name of the vegan cheese alternative made from cashews?", correctAnswer: "Cashew cheese", difficulty: 6 },
-    { question: "What is the main omega-3 source for vegans?", correctAnswer: "Flaxseeds or algae", difficulty: 7 },
-    { question: "What is the name of the fermented soy product used as a meat substitute?", correctAnswer: "Tempeh", difficulty: 8 },
-    { question: "What is the recommended daily intake of B12 for vegans?", correctAnswer: "2.4 mcg", difficulty: 9 },
-    { question: "What is the name of the plant-based egg substitute made from mung beans?", correctAnswer: "Just Egg", difficulty: 10 },
-    { question: "What is the process of extracting protein from plants called?", correctAnswer: "Isolation", difficulty: 11 },
-    { question: "What is the name of the complete protein combination in vegan diets?", correctAnswer: "Complementary proteins", difficulty: 12 },
-    { question: "What is the main source of iron for vegans?", correctAnswer: "Leafy greens and legumes", difficulty: 13 },
-    { question: "What is the name of the vegan butter alternative made from plant oils?", correctAnswer: "Margarine or plant butter", difficulty: 14 },
-    { question: "What is the process of creating meat-like texture from plant proteins called?", correctAnswer: "Texturization", difficulty: 15 },
-  ],
-  math: [
-    { question: "What is the result when you divide by zero?", correctAnswer: "Undefined", difficulty: 1 },
-    { question: "What is the limit of 1/x as x approaches 0?", correctAnswer: "Does not exist", difficulty: 2 },
-    { question: "What is 0^0?", correctAnswer: "Undefined or 1 depending on context", difficulty: 3 },
-    { question: "What is the value of the sum of all positive integers?", correctAnswer: "Diverges to infinity", difficulty: 4 },
-    { question: "What is the derivative of |x| at x=0?", correctAnswer: "Does not exist", difficulty: 5 },
-    { question: "What is the integral of 1/x from -1 to 1?", correctAnswer: "Diverges", difficulty: 6 },
-    { question: "What is the value of 0!?", correctAnswer: "1", difficulty: 7 },
-    { question: "What is the limit of sin(x)/x as x approaches 0?", correctAnswer: "1", difficulty: 8 },
-    { question: "What is the result of dividing infinity by infinity?", correctAnswer: "Indeterminate", difficulty: 9 },
-    { question: "What is the derivative of x^x?", correctAnswer: "x^x(ln(x) + 1)", difficulty: 10 },
-    { question: "What is the value of the sum 1-1+1-1+1-1...?", correctAnswer: "Diverges or 1/2 depending on interpretation", difficulty: 11 },
-    { question: "What is the limit of (1+1/n)^n as n approaches infinity?", correctAnswer: "e", difficulty: 12 },
-    { question: "What is the integral of e^(-x^2) from -infinity to infinity?", correctAnswer: "sqrt(pi)", difficulty: 13 },
-    { question: "What is the value of the Riemann zeta function at -1?", correctAnswer: "-1/12", difficulty: 14 },
-    { question: "What is the result of the Banach-Tarski paradox?", correctAnswer: "A sphere can be decomposed and reassembled into two spheres", difficulty: 15 },
-  ],
-  cars: [
-    { question: "What does RPM stand for in cars?", correctAnswer: "Revolutions Per Minute", difficulty: 1 },
-    { question: "What is the most common type of engine in cars?", correctAnswer: "Internal combustion engine", difficulty: 2 },
-    { question: "What does ABS stand for in car safety?", correctAnswer: "Anti-lock Braking System", difficulty: 3 },
-    { question: "What is the name of the system that reduces emissions in cars?", correctAnswer: "Catalytic converter", difficulty: 4 },
-    { question: "What is the standard tire pressure unit in the US?", correctAnswer: "PSI", difficulty: 5 },
-    { question: "What is the name of the transmission that shifts automatically?", correctAnswer: "Automatic transmission", difficulty: 6 },
-    { question: "What is the function of the differential in a car?", correctAnswer: "Allows wheels to rotate at different speeds", difficulty: 7 },
-    { question: "What is the name of the engine configuration with cylinders in a V shape?", correctAnswer: "V-engine", difficulty: 8 },
-    { question: "What is the recommended oil change interval for most cars?", correctAnswer: "5000-7500 miles", difficulty: 9 },
-    { question: "What is the name of the system that prevents wheel spin?", correctAnswer: "Traction control", difficulty: 10 },
-    { question: "What is the compression ratio of a typical gasoline engine?", correctAnswer: "8:1 to 12:1", difficulty: 11 },
-    { question: "What is the name of the engine management system?", correctAnswer: "ECU", difficulty: 12 },
-    { question: "What is the function of the turbocharger?", correctAnswer: "Forces more air into the engine", difficulty: 13 },
-    { question: "What is the name of the hybrid system that uses both gas and electric power?", correctAnswer: "Hybrid powertrain", difficulty: 14 },
-    { question: "What is the stoichiometric air-fuel ratio for gasoline?", correctAnswer: "14.7:1", difficulty: 15 },
-  ],
-  tech: [
-    { question: "What does CPU stand for?", correctAnswer: "Central Processing Unit", difficulty: 1 },
-    { question: "What is the most common programming language for web development?", correctAnswer: "JavaScript", difficulty: 2 },
-    { question: "What does RAM stand for?", correctAnswer: "Random Access Memory", difficulty: 3 },
-    { question: "What is the name of Google's mobile operating system?", correctAnswer: "Android", difficulty: 4 },
-    { question: "What does HTTP stand for?", correctAnswer: "HyperText Transfer Protocol", difficulty: 5 },
-    { question: "What is the name of the protocol used for secure web connections?", correctAnswer: "HTTPS", difficulty: 6 },
-    { question: "What is the most common database language?", correctAnswer: "SQL", difficulty: 7 },
-    { question: "What is the name of the distributed version control system?", correctAnswer: "Git", difficulty: 8 },
-    { question: "What does API stand for?", correctAnswer: "Application Programming Interface", difficulty: 9 },
-    { question: "What is the name of the cloud computing service by Amazon?", correctAnswer: "AWS", difficulty: 10 },
-    { question: "What is the process of converting code into machine language called?", correctAnswer: "Compilation", difficulty: 11 },
-    { question: "What is the name of the containerization platform?", correctAnswer: "Docker", difficulty: 12 },
-    { question: "What is the name of the JavaScript runtime built on Chrome's V8?", correctAnswer: "Node.js", difficulty: 13 },
-    { question: "What is the name of the protocol used for real-time web communication?", correctAnswer: "WebSocket", difficulty: 14 },
-    { question: "What is the name of the algorithm used in Bitcoin mining?", correctAnswer: "SHA-256", difficulty: 15 },
-  ],
-  history: [
-    { question: "What was the capital of Bosnia during the Ottoman Empire?", correctAnswer: "Sarajevo", difficulty: 1 },
-    { question: "When did the Bosnian War begin?", correctAnswer: "1992", difficulty: 2 },
-    { question: "What was the name of the apartheid system in South Africa?", correctAnswer: "Apartheid", difficulty: 3 },
-    { question: "Who was the first black president of South Africa?", correctAnswer: "Nelson Mandela", difficulty: 4 },
-    { question: "What was Rhodesia renamed to?", correctAnswer: "Zimbabwe", difficulty: 5 },
-    { question: "When did Rhodesia gain independence?", correctAnswer: "1980", difficulty: 6 },
-    { question: "What is the smallest country in the world?", correctAnswer: "Vatican City", difficulty: 7 },
-    { question: "Who is the head of the Vatican City state?", correctAnswer: "The Pope", difficulty: 8 },
-    { question: "What was Romania called during the communist era?", correctAnswer: "Socialist Republic of Romania", difficulty: 9 },
-    { question: "When did the Romanian Revolution occur?", correctAnswer: "1989", difficulty: 10 },
-    { question: "What was the name of the Bosnian capital during the Austro-Hungarian period?", correctAnswer: "Sarajevo", difficulty: 11 },
-    { question: "What was the name of the South African policy of racial segregation?", correctAnswer: "Apartheid", difficulty: 12 },
-    { question: "What was the name of the white minority government in Rhodesia?", correctAnswer: "Rhodesian Front", difficulty: 13 },
-    { question: "What is the name of the treaty that established Vatican City?", correctAnswer: "Lateran Treaty", difficulty: 14 },
-    { question: "Who was the last communist leader of Romania?", correctAnswer: "Nicolae Ceaușescu", difficulty: 15 },
-  ],
-  geoguesser: [
-    { question: "Coordinates: 40.7128° N, 74.0060° W. What city is this?", correctAnswer: "New York City", difficulty: 1 },
-    { question: "This country is known for tea, cricket, and the Royal Family. What is it?", correctAnswer: "United Kingdom", difficulty: 2 },
-    { question: "Coordinates: 35.6762° N, 139.6503° E. What city is this?", correctAnswer: "Tokyo", difficulty: 3 },
-    { question: "This country is stereotypically known for being punctual, efficient, and loving beer. What is it?", correctAnswer: "Germany", difficulty: 4 },
-    { question: "Coordinates: 48.8566° N, 2.3522° E. What city is this?", correctAnswer: "Paris", difficulty: 5 },
-    { question: "This country is stereotypically known for pizza, pasta, and hand gestures. What is it?", correctAnswer: "Italy", difficulty: 6 },
-    { question: "Coordinates: -33.8688° S, 151.2093° E. What city is this?", correctAnswer: "Sydney", difficulty: 7 },
-    { question: "This country is stereotypically known for being polite, saying sorry, and loving hockey. What is it?", correctAnswer: "Canada", difficulty: 8 },
-    { question: "Coordinates: 19.4326° N, -99.1332° W. What city is this?", correctAnswer: "Mexico City", difficulty: 9 },
-    { question: "This country is stereotypically known for being organized, clean, and neutral. What is it?", correctAnswer: "Switzerland", difficulty: 10 },
-    { question: "Coordinates: 55.7558° N, 37.6173° E. What city is this?", correctAnswer: "Moscow", difficulty: 11 },
-    { question: "This country is stereotypically known for being reserved, loving saunas, and having many lakes. What is it?", correctAnswer: "Finland", difficulty: 12 },
-    { question: "Coordinates: -22.9068° S, -43.1729° W. What city is this?", correctAnswer: "Rio de Janeiro", difficulty: 13 },
-    { question: "This country is stereotypically known for being friendly, loving barbecue, and having unique wildlife. What is it?", correctAnswer: "Australia", difficulty: 14 },
-    { question: "Coordinates: 1.3521° N, 103.8198° E. What city is this?", correctAnswer: "Singapore", difficulty: 15 },
-  ],
-  "big-tobacco": [
-    { question: "What is the main addictive substance in tobacco?", correctAnswer: "Nicotine", difficulty: 1 },
-    { question: "What was the name of the major tobacco company lawsuit settlement?", correctAnswer: "Master Settlement Agreement", difficulty: 2 },
-    { question: "What year did the US Surgeon General first warn about smoking?", correctAnswer: "1964", difficulty: 3 },
-    { question: "What is the name of the process of adding chemicals to tobacco?", correctAnswer: "Curing", difficulty: 4 },
-    { question: "What is the main carcinogen in tobacco smoke?", correctAnswer: "Tar", difficulty: 5 },
-    { question: "What was the name of the tobacco industry's research organization?", correctAnswer: "Tobacco Institute", difficulty: 6 },
-    { question: "What is the name of the document that revealed tobacco industry secrets?", correctAnswer: "Tobacco Papers", difficulty: 7 },
-    { question: "What is the legal age to purchase tobacco in most US states?", correctAnswer: "21", difficulty: 8 },
-    { question: "What is the name of the additive that makes cigarettes more addictive?", correctAnswer: "Ammonia", difficulty: 9 },
-    { question: "What was the name of the FDA regulation that restricted tobacco marketing?", correctAnswer: "Family Smoking Prevention and Tobacco Control Act", difficulty: 10 },
-    { question: "What is the name of the process where tobacco companies target youth?", correctAnswer: "Marketing to minors", difficulty: 11 },
-    { question: "What is the name of the chemical that enhances nicotine absorption?", correctAnswer: "Menthol", difficulty: 12 },
-    { question: "What was the name of the tobacco company that was broken up?", correctAnswer: "American Tobacco Company", difficulty: 13 },
-    { question: "What is the name of the document that tobacco companies were required to release?", correctAnswer: "Internal documents", difficulty: 14 },
-    { question: "What is the name of the international treaty on tobacco control?", correctAnswer: "WHO Framework Convention on Tobacco Control", difficulty: 15 },
-  ],
-  jamaica: [
-    { question: "What is the capital of Jamaica?", correctAnswer: "Kingston", difficulty: 1 },
-    { question: "What is the most popular sport in Jamaica?", correctAnswer: "Cricket", difficulty: 2 },
-    { question: "What is the name of the Jamaican music genre?", correctAnswer: "Reggae", difficulty: 3 },
-    { question: "Who is the most famous Jamaican musician?", correctAnswer: "Bob Marley", difficulty: 4 },
-    { question: "What is the official language of Jamaica?", correctAnswer: "English", difficulty: 5 },
-    { question: "What is the name of the Jamaican patois?", correctAnswer: "Jamaican Creole", difficulty: 6 },
-    { question: "What is the currency of Jamaica?", correctAnswer: "Jamaican Dollar", difficulty: 7 },
-    { question: "What is the name of the Jamaican national dish?", correctAnswer: "Ackee and saltfish", difficulty: 8 },
-    { question: "What is the name of the Jamaican bobsled team that inspired a movie?", correctAnswer: "Jamaican Bobsled Team", difficulty: 9 },
-    { question: "What is the name of the Jamaican mountain range?", correctAnswer: "Blue Mountains", difficulty: 10 },
-    { question: "What is the name of the Jamaican festival?", correctAnswer: "Reggae Sumfest", difficulty: 11 },
-    { question: "What is the name of the Jamaican rum brand?", correctAnswer: "Appleton Estate", difficulty: 12 },
-    { question: "What is the name of the Jamaican coffee?", correctAnswer: "Blue Mountain Coffee", difficulty: 13 },
-    { question: "What is the name of the Jamaican dance style?", correctAnswer: "Dancehall", difficulty: 14 },
-    { question: "What is the name of the Jamaican independence leader?", correctAnswer: "Alexander Bustamante", difficulty: 15 },
-  ],
-  "remember-game": [
-    { question: "What is the Remember Game?", correctAnswer: "A memory minigame", difficulty: 1 },
-    { question: "What happens to enemies in Remember Game each repeat?", correctAnswer: "They increase", difficulty: 2 },
-    { question: "What happens to time in Remember Game each repeat?", correctAnswer: "It decreases", difficulty: 3 },
-    { question: "When does the Remember Game difficulty reset?", correctAnswer: "When the pet dies", difficulty: 4 },
-    { question: "What is the goal of Remember Game?", correctAnswer: "Memorize and repeat patterns", difficulty: 5 },
-    { question: "How does Remember Game track difficulty?", correctAnswer: "By repeat count during pet life", difficulty: 6 },
-    { question: "What type of game is Remember Game?", correctAnswer: "Memory game", difficulty: 7 },
-    { question: "What increases with each repeat in Remember Game?", correctAnswer: "Enemies and difficulty", difficulty: 8 },
-    { question: "What decreases with each repeat in Remember Game?", correctAnswer: "Available time", difficulty: 9 },
-    { question: "When is Remember Game accessible?", correctAnswer: "From category selection", difficulty: 10 },
-    { question: "What is the Remember Game difficulty based on?", correctAnswer: "Number of repeats during pet life", difficulty: 11 },
-    { question: "What happens when you complete Remember Game?", correctAnswer: "Difficulty increases for next attempt", difficulty: 12 },
-    { question: "What is the Remember Game pattern type?", correctAnswer: "Sequence memorization", difficulty: 13 },
-    { question: "What resets Remember Game difficulty?", correctAnswer: "Pet death", difficulty: 14 },
-    { question: "What is the Remember Game challenge?", correctAnswer: "Increasing enemies and decreasing time", difficulty: 15 },
-  ],
+export interface CategoryConfig {
+  id: string
+  name: string
+  description?: string
 }
 
-export const CATEGORY_NAMES: Record<Category, string> = {
-  water: "Water",
-  alcohol: "Alcohol",
-  meat: "Meat",
-  vegans: "Vegans",
-  math: "Math",
-  cars: "Cars",
-  tech: "Tech",
-  history: "History",
-  geoguesser: "Geoguesser",
-  "big-tobacco": "Big Tobacco",
-  jamaica: "Jamaica",
-  "remember-game": "Remember Game",
+export type CategoryId = CategoryConfig["id"]
+
+export type QuestionsByCategory = Record<string, Question[]>
+
+export const CATEGORIES: CategoryConfig[] = [
+  { id: "water", name: "Water" },
+  { id: "alcohol", name: "Alcohol" },
+  { id: "meat", name: "Meat" },
+  { id: "vegans", name: "Vegans" },
+  { id: "math", name: "Math" },
+  { id: "cars", name: "Cars" },
+  { id: "tech", name: "Tech" },
+  { id: "history", name: "History" },
+  { id: "geoguesser", name: "Geoguesser" },
+  { id: "big-tobacco", name: "Big Tobacco" },
+  { id: "jamaica", name: "Jamaica" },
+  { id: "remember-game", name: "Remember Game" },
+]
+
+export const QUESTIONS: QuestionsByCategory = {}
+
+export const getQuestions = (categoryId: string): Question[] =>
+  QUESTIONS[categoryId] ?? []
+
+export const getCategoryName = (categoryId: string): string => {
+  const category = CATEGORIES.find(c => c.id === categoryId)
+  return category?.name ?? categoryId
 }
+
+export const getCategoryById = (categoryId: string): CategoryConfig | undefined =>
+  CATEGORIES.find(c => c.id === categoryId)
+
+export const categoryExists = (categoryId: string): boolean =>
+  CATEGORIES.some(c => c.id === categoryId)
 

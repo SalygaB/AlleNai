@@ -1,5 +1,5 @@
 import { query } from '@/database/db';
-import { Category, Question as AppQuestion } from './questions';
+import { Question as AppQuestion, QuestionsByCategory } from './questions';
 
 // Convert database question to app question format
 function dbQuestionToAppQuestion(dbQuestion: any): AppQuestion {
@@ -13,7 +13,7 @@ function dbQuestionToAppQuestion(dbQuestion: any): AppQuestion {
 }
 
 // Load all questions from database grouped by category
-export async function loadQuestionsFromDB(): Promise<Record<Category, AppQuestion[]>> {
+export async function loadQuestionsFromDB(): Promise<QuestionsByCategory> {
   try {
     const result = await query(`
       SELECT 
@@ -31,7 +31,7 @@ export async function loadQuestionsFromDB(): Promise<Record<Category, AppQuestio
       ORDER BY c.name, q.order_index, q.id
     `);
 
-    const questionsByCategory: Record<string, AppQuestion[]> = {};
+    const questionsByCategory: QuestionsByCategory = {};
 
     for (const row of result.rows) {
       const categoryName = row.category_name as string;
@@ -41,22 +41,11 @@ export async function loadQuestionsFromDB(): Promise<Record<Category, AppQuestio
       questionsByCategory[categoryName].push(dbQuestionToAppQuestion(row));
     }
 
-    // Ensure all categories exist (fill missing ones with empty arrays)
-    const allCategories: Category[] = [
-      'water', 'alcohol', 'meat', 'vegans', 'math', 'cars', 'tech',
-      'history', 'geoguesser', 'big-tobacco', 'jamaica', 'remember-game'
-    ];
-
-    const resultMap: Record<Category, AppQuestion[]> = {} as Record<Category, AppQuestion[]>;
-    for (const category of allCategories) {
-      resultMap[category] = questionsByCategory[category] || [];
-    }
-
-    return resultMap;
+    return questionsByCategory;
   } catch (error) {
     console.error('Error loading questions from database:', error);
     // Return empty object on error - fallback to hardcoded questions
-    return {} as Record<Category, AppQuestion[]>;
+    return {} as QuestionsByCategory;
   }
 }
 
